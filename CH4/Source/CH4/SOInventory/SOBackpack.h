@@ -35,6 +35,7 @@ private:
 	bool bIsEquipped = false;
 
 public:
+	UFUNCTION(BlueprintPure, Category = "Backpack")
 	USOInventoryComponent* GetInventoryComponent() const { return InventoryComponent; }
 
 	UFUNCTION()

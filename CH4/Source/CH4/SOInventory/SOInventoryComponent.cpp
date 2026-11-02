@@ -168,17 +168,37 @@ void USOInventoryComponent::TryPickup(ASOPickupItem* PickupItem)
 		return;
 	}
 
+	USOInventoryComponent* BackpackInventory = nullptr;
+	if (EquippedBackpack)
+	{
+		BackpackInventory = EquippedBackpack->GetInventoryComponent();
+	}
+
 	FName ItemID = PickupItem->GetItemID();
 	int32 LeftCount = PickupItem->GetQuantity();
 	int32 RemainingAmount = PickupItem->GetRemainingAmount();
 
 	while (LeftCount > 0)
 	{
-		int32 SlotIndex = FindStackableSlotIndex(ItemID);
+		USOInventoryComponent* TargetInventory = this;
+		int32 SlotIndex = TargetInventory->FindStackableSlotIndex(ItemID);
+
+		if (SlotIndex == INDEX_NONE && BackpackInventory)
+		{
+			TargetInventory = BackpackInventory;
+			SlotIndex = BackpackInventory->FindEmptySlotIndex();
+		}
 
 		if (SlotIndex == INDEX_NONE)
 		{
+			TargetInventory = this;
 			SlotIndex = FindEmptySlotIndex();
+		}
+
+		if (SlotIndex == INDEX_NONE && BackpackInventory)
+		{
+			TargetInventory = BackpackInventory;
+			SlotIndex = BackpackInventory->FindEmptySlotIndex();
 		}
 
 		if (SlotIndex == INDEX_NONE)
@@ -188,7 +208,7 @@ void USOInventoryComponent::TryPickup(ASOPickupItem* PickupItem)
 
 		int32 BeforeCount = LeftCount;
 
-		LeftCount = AddItemToSlot(SlotIndex, ItemID, LeftCount, RemainingAmount);
+		LeftCount = TargetInventory->AddItemToSlot(SlotIndex, ItemID, LeftCount, RemainingAmount);
 
 		if (LeftCount == BeforeCount)
 		{
