@@ -1,0 +1,198 @@
+#include "NetworkTestPlayerController.h"
+
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "NetworkTestGameMode.h"
+#include "NetworkTestGameState.h"
+#include "TimerManager.h"
+
+void ANetworkTestPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+	// Only the owning local controller reports this world's view. The host's
+	// server-side remote controller must not be mistaken for a second client.
+	if (IsLocalController())
+	{
+		GetWorldTimerManager().SetTimer(ReportTimer, this,
+			&ANetworkTestPlayerController::ReportConnection, 0.25f, true);
+	}
+}
+
+void ANetworkTestPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(ReportTimer);
+	Super::EndPlay(EndPlayReason);
+}
+
+FString ANetworkTestPlayerController::DescribeConnection() const
+{
+	const AGameStateBase* State = GetWorld()->GetGameState();
+	TArray<FString> Entries;
+	int32 PawnCount = 0;
+	if (State)
+	{
+		for (const APlayerState* PS : State->PlayerArray)
+		{
+			if (!IsValid(PS) || PS->IsInactive())
+			{
+				continue;
+			}
+			const APawn* ObservedPawn = PS->GetPawn();
+			const bool bLinked = IsValid(ObservedPawn) && ObservedPawn->GetPlayerState() == PS;
+			PawnCount += bLinked ? 1 : 0;
+			Entries.Add(FString::Printf(TEXT("%d:%s:%s"), PS->GetPlayerId(),
+				*PS->GetPlayerName(), bLinked ? TEXT("Pawn") : TEXT("Pending")));
+		}
+	}
+	Entries.Sort();
+	const APawn* OwnPawn = GetPawn();
+	const bool bOwnerChain = IsValid(OwnPawn) && PlayerState
+		&& OwnPawn->GetController() == this && OwnPawn->GetOwner() == this
+		&& OwnPawn->GetPlayerState() == PlayerState && PlayerState->GetOwner() == this;
+	const TCHAR* Mode = GetNetMode() == NM_ListenServer ? TEXT("ListenServer")
+		: GetNetMode() == NM_Client ? TEXT("Client") : TEXT("Other");
+	return FString::Printf(TEXT("Mode=%s LocalId=%d Players=%d Pawns=%d OwnerChain=%d Roster=[%s]"),
+		Mode, PlayerState ? PlayerState->GetPlayerId() : INDEX_NONE,
+		Entries.Num(), PawnCount, bOwnerChain ? 1 : 0, *FString::Join(Entries, TEXT(",")));
+}
+
+void ANetworkTestPlayerController::ReportConnection()
+{
+	if (!bAppliedTestName && PlayerState && GetPawn())
+	{
+		// Optional runner identity. SetName uses the engine's owned ServerChangeName
+		// RPC, so role-exchange checks also observe a real owner->server->peer path.
+		FString TestName;
+		if (FParse::Value(FCommandLine::Get(), TEXT("NetworkTestPeer="), TestName)
+			&& (TestName == TEXT("PeerA") || TestName == TEXT("PeerB") || TestName == TEXT("Overflow")))
+		{
+			SetName(TestName);
+		}
+		bAppliedTestName = true;
+	}
+	CheckInitialData();
+	const FString Snapshot = DescribeConnection();
+	if (Snapshot != LastSnapshot)
+	{
+		UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST Snapshot %s"), *Snapshot);
+		LastSnapshot = Snapshot;
+	}
+}
+
+void ANetworkTestPlayerController::ServerConfirmInitialData_Implementation(
+	FGuid RoundId, int32 Generation, APawn* ObservedPawn)
+{
+	if (ANetworkTestGameMode* Mode = GetWorld()->GetAuthGameMode<ANetworkTestGameMode>())
+	{
+		Mode->ConfirmInitialData(this, RoundId, Generation, ObservedPawn);
+	}
+}
+
+void ANetworkTestPlayerController::CheckInitialData()
+{
+	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+	if (!IsLocalController() || !State || !State->GetReadiness().RoundId.IsValid())
+	{
+		return;
+	}
+	const FNetworkTestReadinessSnapshot& Snapshot = State->GetReadiness();
+	if (Snapshot.PlayerCount != 2 || State->PlayerArray.Num() != 2 || !IsValid(GetPawn())
+		|| !IsValid(PlayerState) || GetPawn()->GetController() != this
+		|| GetPawn()->GetOwner() != this || PlayerState->GetOwner() != this
+		|| GetPawn()->GetPlayerState() != PlayerState)
+	{
+		return;
+	}
+	for (const APlayerState* PS : State->PlayerArray)
+	{
+		if (!IsValid(PS) || PS->IsInactive() || !IsValid(PS->GetPawn())
+			|| PS->GetPawn()->GetPlayerState() != PS)
+		{
+			return;
+		}
+	}
+	// Every readiness generation and pawn identity requires a fresh observation.
+	if (ObservedRoundId != Snapshot.RoundId || ObservedGeneration != Snapshot.Generation
+		|| InitialPawn.Get() != GetPawn())
+	{
+		ObservedRoundId = Snapshot.RoundId;
+		ObservedGeneration = Snapshot.Generation;
+		InitialPawn = GetPawn();
+		ObservedAt = GetWorld()->GetTimeSeconds();
+		bSentInitialData = false;
+		UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST InitialDataObserved Generation=%d Mock=1"),
+			ObservedGeneration);
+	}
+	if (bSentInitialData || bRequestedTestDisconnect)
+	{
+		return;
+	}
+	// These fault-injection options exist only on NetworkTestPlayerController.
+	const TCHAR* CommandLine = FCommandLine::Get();
+	if (FParse::Param(CommandLine, TEXT("NetworkTestDisconnectBeforeReady")))
+	{
+		if (GetWorld()->GetTimeSeconds() - ObservedAt >= 2.0)
+		{
+			bRequestedTestDisconnect = true;
+			UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST DisconnectBeforeReady"));
+			ConsoleCommand(TEXT("disconnect"));
+		}
+		return;
+	}
+	if (FParse::Param(CommandLine, TEXT("NetworkTestHoldReady")))
+	{
+		return;
+	}
+	float Delay = 0.0f;
+	FParse::Value(CommandLine, TEXT("NetworkTestReadyDelay="), Delay);
+	if (GetWorld()->GetTimeSeconds() - ObservedAt < FMath::Clamp(Delay, 0.0f, 60.0f))
+	{
+		return;
+	}
+	bSentInitialData = true;
+	if (FParse::Param(CommandLine, TEXT("NetworkTestInvalidReady")))
+	{
+		ServerConfirmInitialData(FGuid::NewGuid(), ObservedGeneration, GetPawn());
+		ServerConfirmInitialData(ObservedRoundId, ObservedGeneration - 1, GetPawn());
+		ServerConfirmInitialData(ObservedRoundId, ObservedGeneration, nullptr);
+	}
+	int32 Burst = 1;
+	FParse::Value(CommandLine, TEXT("NetworkTestReadyBurst="), Burst);
+	Burst = FMath::Clamp(Burst, 1, 10);
+	UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST InitialDataSend Generation=%d Burst=%d Mock=1"),
+		ObservedGeneration, Burst);
+	// A bounded burst tests semantic deduplication, not a per-tick RPC retry loop.
+	for (int32 Index = 0; Index < Burst; ++Index)
+	{
+		ServerConfirmInitialData(ObservedRoundId, ObservedGeneration, GetPawn());
+	}
+}
+
+FString ANetworkTestPlayerController::DescribeReadiness() const
+{
+	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+	if (!State)
+	{
+		return TEXT("MOCK readiness: waiting for GameState");
+	}
+	const FNetworkTestReadinessSnapshot& Snapshot = State->GetReadiness();
+	return FString::Printf(TEXT("MOCK readiness: %d/2 | Generation=%d | %s | Starts=%d"),
+		Snapshot.ReadyCount, Snapshot.Generation,
+		Snapshot.bStarted ? TEXT("Started") : TEXT("Waiting - movement locked"), Snapshot.StartCount);
+}
+
+void ANetworkTestHUD::DrawHUD()
+{
+	Super::DrawHUD();
+	if (const ANetworkTestPlayerController* PC = Cast<ANetworkTestPlayerController>(GetOwningPlayerController()))
+	{
+		DrawText(TEXT("NETWORK TEST - MOCK initialization, no gameplay/inventory"), FLinearColor::Yellow, 20, 20);
+		DrawText(PC->DescribeConnection(), FLinearColor::White, 20, 45);
+		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump"), FLinearColor::White, 20, 70);
+		DrawText(PC->DescribeReadiness(), FLinearColor::Yellow, 20, 95);
+	}
+}

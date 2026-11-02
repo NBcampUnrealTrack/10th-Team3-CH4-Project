@@ -1,0 +1,79 @@
+# 2인 연결·초기화 네트워크 테스트 — P0-01 / P0-02 Mock
+
+게임 규칙과 분리된 리슨 서버 연결 시험이다. 기본 맵/입력/온라인 설정을 변경하지 않는다. 시험 맵만 `ANetworkTestGameMode`를 사용한다.
+
+## 포함 범위
+
+- 최대 2명: PreLogin 검사 + 실제 Login 생성 직전 재검사. 아직 PostLogin 전인 Controller도 인원에 포함.
+- 시험용 GameState·Character(CMC)·Controller·HUD, 엔진 기본 PlayerState.
+- 소유 클라이언트 및 호스트 로그에 참가자 ID, PlayerState↔Pawn 연결과 로컬 Controller 소유 관계 표시.
+- 두 PlayerStart와 바닥/조명이 있는 `/Game/Project/Tests/Network/L_NetworkTest`.
+
+이 네트워크 테스트의 `Players=2 Pawns=2 OwnerChain=1`은 연결 관측 결과다. 게임 시작 준비 완료를 뜻하지 않는다. 시작 본드·스태미나·등반·공동 운반·승패·재접속 정책은 포함하지 않는다. Character의 직접 키 입력은 시험용이며 실제 캐릭터 입력 설계를 대체하지 않는다.
+
+## 초기화 준비 시험 (P0-02의 독립 검증 부분)
+
+`NetworkTestGameState`의 RoundId·초기화 세대·Ready 수·시작 횟수·서버 시작 시각을 복제한다. 소유 Controller가 두 PlayerState/Pawn 연결과 자기 소유 관계를 확인한 뒤 `ServerConfirmInitialData`를 한 번 전송한다. 서버는 요청자의 현재 소유 Pawn과 초기화 세대를 재검사한다. 플레이어 ID는 클라이언트에서 받지 않는다.
+
+테스트 맵에서는 두 참가자의 기술적 준비가 확인되면 **Mock 시작**으로 자동 전환한다. 이는 실제 게임의 자동 시작/준비 버튼 정책을 정한 것이 아니다. 테스트 캐릭터의 CMC 이동·점프·회전은 그 전까지 잠긴다. 한 명만 실행하면 계속 대기한다. HUD의 `MOCK readiness`가 `Started`, `Starts=1`이 되면 조작할 수 있다.
+
+준비 전 입장/퇴장은 초기화 세대를 바꾸고 모든 기존 확인을 무효화한다. 중복 확인은 추가 시작을 만들지 않는다. Mock 시작 후에는 동일 맵에서 새 참가자를 받지 않으므로 다시 시험하려면 PIE/프로세스를 재시작한다. 실제 재접속·호스트 이탈 정책은 미구현이다.
+
+```powershell
+./Scripts/Network/Test-NetworkConnection.ps1 -Readiness
+```
+
+위 명령은 참가자 지연, 호스트 지연, 준비 전 퇴장 후 새 참가자 입장의 3개 시나리오를 실행한다. 두 소유자 각각 10회 준비 요청, 틀린 RoundId·이전 세대·null Pawn 거절, 준비 중 시작/이동 해제 0회, 최종 시작 1회 및 같은 snapshot 복제를 확인한다. 원격 퇴장은 실제 연결의 `disconnect` 명령으로 재현한다. 실제 재접속 신원 복원 시험은 아니다.
+
+수동 시험용 프로세스 인자: `-NetworkTestReadyDelay=12`, `-NetworkTestHoldReady`, `-NetworkTestReadyBurst=10`, `-NetworkTestInvalidReady`, `-NetworkTestDisconnectBeforeReady`. 지연은 0~60초, 반복은 1~10회로 제한된다. 해당 옵션은 테스트 Controller에서만 읽으며 실게임 클래스에는 적용하지 않는다.
+
+**미연동:** 실제 캐릭터/인벤토리 초기화, 시작 본드 1개 지급, 1층 외부 스폰, 준비 UI, 실제 라운드 재시작. Mock 시작 성공은 P0-02 전체 완료가 아니다. RoundId는 시험 월드마다 새로 만들며 이전 판 거절 시험은 다른 GUID를 주입한다. 실제 재도전 후 오래된 콜백 검증은 후속 통합 대상이다.
+
+## 빌드 및 수동 실행
+
+루트 PowerShell, 엔진 설치 위치에 맞게 경로 조정:
+
+```powershell
+& 'C:/Program Files/Epic Games/UE_5.8/Engine/Build/BatchFiles/Build.bat' CH4Editor Win64 Development "-Project=$PWD/CH4/CH4.uproject" -WaitMutex -NoHotReloadFromIDE
+```
+
+에디터에서 `L_NetworkTest`를 열고 플레이 인원 2, Play As Listen Server, New Editor Window로 실행한다. WASD 이동, 마우스 좌우 회전, Space 점프. 각 창 HUD와 Output Log의 `NET_TEST Snapshot`에서 `Players=2 Pawns=2 OwnerChain=1` 및 같은 Roster/서로 다른 LocalId를 확인한다. 한 프로세스 PIE와 Run Under One Process를 끈 모드를 각각 확인한다.
+
+서로 다른 터미널에서 별도 프로세스로 실행할 수도 있다:
+
+```powershell
+# 호스트
+& 'C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor.exe' "$PWD/CH4/CH4.uproject" '/Game/Project/Tests/Network/L_NetworkTest?listen' -game -port=7777 -log -windowed
+# 참가자 (다른 터미널/PC, 다른 PC는 실제 호스트 LAN IP 사용)
+& 'C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor.exe' "$PWD/CH4/CH4.uproject" '127.0.0.1:7777' -game -log -windowed
+```
+
+세 번째 접속은 `NetworkTestServerFull`로 거절되어야 한다. 관전자 접속은 이 네트워크 테스트에서 지원하지 않는다. 실제 LAN 방화벽/인터넷 세션 공급자 동작은 로컬 접속 성공으로 보장되지 않는다.
+
+## 자동 프로세스 시험
+
+```powershell
+./Scripts/Network/Test-NetworkConnection.ps1
+# 필요 시 -EngineRoot 'D:/Epic/UE_5.8' -Port 17777 -TimeoutSeconds 90
+```
+
+숨김 NullRHI 프로세스에서 다음을 검사한다:
+
+1. 호스트+참가자의 같은 참가 목록, 서로 다른 로컬 ID, 두 Pawn과 소유 관계.
+2. 세 번째 참가자의 서버 거절과 클라이언트 오류 수신.
+3. 프로세스 역할을 바꾸어 반복.
+4. 남은 한 자리에 두 클라이언트를 함께 실행하여 정확히 한 명만 입장. 실제 도착 순서는 OS/엔진이 결정하며 두 PreLogin의 동시 실행을 강제하는 시험은 아니다.
+
+빌드/맵이 있어야 실행 가능하다. 종료 시 runner가 생성한 프로세스만 정리한다. 결과와 개별 로그는 `CH4/Saved/Automation/NetworkConnection/<run>/`에 남고 Git에서 제외된다. 시간 초과나 엔진 assert/ensure도 실패다. 역할 교체는 한 PC의 별도 프로세스 기준이며 실제 두 PC/렌더링/키 입력/지연·손실 품질은 별도 수동 검증한다.
+
+runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정한다. 소유 Controller가 엔진의 `SetName`/`ServerChangeName` 경로로 이름을 설정하고, 서버와 참가자가 같은 이름 및 소유 ID를 관측해야 통과한다. 초기화 확인은 별도의 구체 RPC `ServerConfirmInitialData`를 사용한다.
+
+## 맵 생성 스크립트
+
+맵은 저장소에 포함하므로 정상 사용 시 다시 생성할 필요가 없다. 없는 환경에서 생성하려면 먼저 Editor 빌드 후:
+
+```powershell
+& 'C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' "$PWD/CH4/CH4.uproject" -run=pythonscript "-script=$PWD/Scripts/Network/CreateNetworkTestMap.py" -EnablePlugins=PythonScriptPlugin -unattended -nop4 -nosplash -nullrhi
+```
+
+기존 맵은 덮어쓰지 않는다. PythonScriptPlugin은 이 명령 실행에만 활성화하며 `.uproject`에는 추가하지 않는다. 네트워크 테스트 클래스는 현재 CH4 Runtime 모듈에 들어 있으므로 shipping에서 코드 자체가 제외되는 구조는 아니다. 실제 배포 맵 목록에 시험 맵을 포함하지 않고, 배포 타깃 분리는 필요 시 후속 작업으로 다룬다.
