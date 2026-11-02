@@ -4,6 +4,7 @@
 #include "SOInventoryComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "../SOItem/SOPickupItem.h"
+#include "../SOInventory/SOBackpack.h"
 #include "EngineUtils.h"
 
 // Sets default values for this component's properties
@@ -32,9 +33,15 @@ void USOInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	// Replicate to everyone
 	DOREPLIFETIME(ThisClass, InventorySlots);
+	DOREPLIFETIME(ThisClass, EquippedBackpack);
 }
 
 void USOInventoryComponent::OnRep_InventorySlots()
+{
+	NotifyInventoryChanged();
+}
+
+void USOInventoryComponent::OnRep_EquippedBackpack()
 {
 	NotifyInventoryChanged();
 }
@@ -221,6 +228,69 @@ void USOInventoryComponent::RequestPickup()
 	{
 		Server_TryPickup(NearestItem);
 	}
+}
+
+void USOInventoryComponent::TryEquipBackpack(ASOBackpack* Backpack)
+{
+	if (!GetOwner()->HasAuthority() || !IsValid(Backpack))
+	{
+		return;
+	}
+
+	float Distance = FVector::Dist(GetOwner()->GetActorLocation(), Backpack->GetActorLocation());
+
+	if (Distance > MaxPickupDistance)
+	{
+		return;
+	}
+
+	if (EquippedBackpack)
+	{
+		return;
+	}
+
+	if (Backpack->GetAttachParentActor())
+	{
+		return;
+	}
+
+	EquippedBackpack = Backpack;
+	Backpack->Equip(GetOwner());
+	NotifyInventoryChanged();
+}
+
+void USOInventoryComponent::RequestEquipBackpack()
+{
+	ASOBackpack* NearestBackpack = nullptr;
+	float NearestDistance = MaxPickupDistance;
+
+	for (TActorIterator<ASOBackpack> It(GetWorld()); It; ++It)
+	{
+		ASOBackpack* Backpack = *It;
+
+		if (Backpack->GetAttachParentActor())
+		{
+			continue;
+		}
+
+		float Distance = FVector::Dist(GetOwner()->GetActorLocation(), Backpack->GetActorLocation());
+
+		if (Distance < NearestDistance)
+		{
+			NearestDistance = Distance;
+			NearestBackpack = Backpack;
+		}
+	}
+
+	if (NearestBackpack)
+	{
+		Server_TryEquipBackpack(NearestBackpack);
+	}
+}
+
+void USOInventoryComponent::Server_TryEquipBackpack_Implementation(ASOBackpack* Backpack)
+{
+	TryEquipBackpack(Backpack);
 }
 
 void USOInventoryComponent::Server_TryPickup_Implementation(ASOPickupItem* PickupItem)

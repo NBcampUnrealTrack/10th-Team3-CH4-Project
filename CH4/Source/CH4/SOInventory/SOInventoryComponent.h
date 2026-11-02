@@ -10,6 +10,7 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnInventorySlotsChanged);
 
 class ASOPickupItem;
+class ASOBackpack;
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
 class CH4_API USOInventoryComponent : public UActorComponent
@@ -32,6 +33,9 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Inventory")
 	int32 SlotCount = 2;
 
+	UPROPERTY(ReplicatedUsing = OnRep_EquippedBackpack)
+	TObjectPtr<ASOBackpack> EquippedBackpack;
+
 public:
 	UPROPERTY(BlueprintAssignable, Category = "Inventory")
 	FOnInventorySlotsChanged OnInventorySlotsChanged;
@@ -40,12 +44,18 @@ protected:
 	UFUNCTION()
 	void OnRep_InventorySlots();
 
+	UFUNCTION()
+	void OnRep_EquippedBackpack();
+
 private:
 	void NotifyInventoryChanged();
 
 public:
 	UFUNCTION(BlueprintPure, Category = "Inventory")
 	const TArray<FInventorySlot>& GetInventorySlots() const { return InventorySlots; }
+
+	UFUNCTION(BlueprintPure, Category = "Inventory")
+	ASOBackpack* GetEquippedBackpack() const { return EquippedBackpack; }
 
 	int32 FindEmptySlotIndex() const;
 
@@ -71,5 +81,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
 	void RequestPickup();
+
+	void TryEquipBackpack(ASOBackpack* Backpack);
+
+	UFUNCTION(Server, Reliable)
+	void Server_TryEquipBackpack(ASOBackpack* Backpack);
 	
+	UFUNCTION(BlueprintCallable, Category = "Inventory")
+	void RequestEquipBackpack();
 };
