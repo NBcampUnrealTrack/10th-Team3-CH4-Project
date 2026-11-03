@@ -95,4 +95,27 @@ runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정�
 & 'C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' "$PWD/CH4/CH4.uproject" -run=pythonscript "-script=$PWD/Scripts/Network/CreateNetworkTestMap.py" -EnablePlugins=PythonScriptPlugin -unattended -nop4 -nosplash -nullrhi
 ```
 
-기존 맵은 덮어쓰지 않는다. PythonScriptPlugin은 이 명령 실행에만 활성화하며 `.uproject`에는 추가하지 않는다. 네트워크 테스트 클래스는 현재 CH4 Runtime 모듈에 들어 있으므로 shipping에서 코드 자체가 제외되는 구조는 아니다. 실제 배포 맵 목록에 시험 맵을 포함하지 않고, 배포 타깃 분리는 필요 시 후속 작업으로 다룬다.
+기존 맵은 덮어쓰지 않는다. PythonScriptPlugin은 이 명령 실행에만 활성화하며 `.uproject`에는 추가하지 않는다. 네트워크 테스트 클래스는 현재 CH4 Runtime 모듈에 들어 있으므로 shipping에서 코드 자체가 제외되는 구조는 아니다. 현재 Steam Development 패키지 시험을 위해 Tests/Network 폴더를 Always Cook 대상으로 지정했다. 실제 출시 전 해당 설정과 시험 코드의 배포 제외를 별도 처리해야 한다.
+
+## Steam 테스트 메뉴
+
+1. Steam 클라이언트에 로그인한다. 두 PC에서 서로 다른 계정과 동일한 게임 빌드를 사용한다.
+2. `Content/Project/Tests/Network/L_NetworkMenu`를 열고 별도 게임 프로세스로 실행한다. PIE의 여러 창을 인터넷 Steam 검증으로 세지 않는다.
+3. 호스트는 **방 만들기 (2인)**. 성공하면 `L_NetworkTest?listen`으로 이동한다.
+4. 참가자는 **방 검색** 후 호스트 이름이 표시된 행의 **참가** 버튼을 누른다. 참가 결과의 접속 주소로 이동하며 별도 OpenLevel을 호출하지 않는다.
+5. 기존 테스트의 두 플레이어 표시/준비/이동을 확인한다. 테스트 맵 콘솔에서 `NetworkTestLeaveSession`을 실행하면 세션을 종료하고 메뉴로 돌아간다. 호스트 실행 시 연결된 참가자도 영향을 받는다.
+6. 메뉴에 기존 세션 오류가 표시되면 **세션 정리** 후 재시도한다. 검색/생성/참가 도중에는 버튼을 비활성화한다.
+
+메뉴 구성:
+
+- `WBP_NetworkTestMenu`: `UNetworkTestMenu` 파생 WBP. 화면과 버튼은 C++ WidgetTree에서 런타임 생성한다. Designer에 버튼 그래프를 생성한 방식이 아니다.
+- `ANetworkTestMenuGameMode/PlayerController`: 메뉴 맵에만 지정. WBP 표시, 마우스/UI 입력 처리.
+- `UNetworkTestSessionSubsystem`: 기존 `BP_NetworkTestGameInstance`에 자동으로 붙는 GameInstanceSubsystem. BlueprintCallable 함수와 OnChanged 디스패처 제공.
+- 기존 AdvancedFriendsGameInstance 기반 BP는 그대로 유지한다. C++ 세션 처리는 플러그인 노드와 같은 OSS 인터페이스를 직접 사용한다. 플러그인 소스/노드 수정 없음.
+- Steam lobby/presence true, LAN false, 정원 2. 공용 App ID 480 검색은 `STICK_ON_TEST=StickOn_NetworkTest_v1`로 서버측 검색 및 결과 검증을 수행한다. 이 표식은 인증 수단이 아니다.
+- 기본 시작 맵은 기존 프로젝트 설정을 유지한다. 패키지 실행 시 `CH4.exe /Game/Project/Tests/Network/L_NetworkMenu`처럼 메뉴 경로를 지정한다. 메뉴/테스트 맵과 WBP는 테스트 폴더 Always Cook에 포함된다. 실제 cook/package 검증은 별도다.
+- 진단은 `NET_TEST_SESSION` 로그를 사용한다. 초대 수락 자동 참가, 호스트 이전, 실게임 복구 정책은 이번 범위 밖이다.
+
+로컬 회귀 runner는 `-nosteam` 및 `DefaultPlatformService=NULL`을 강제한다. 프로젝트의 Steam 설정과 별도로 기존 직접 IP 연결/준비/권한 계약을 검증하며, Steam 연결 성공을 증명하지 않는다.
+
+`SetupNetworkTestMenu.py`는 에디터 종료 후 실행한다. 기존 GameInstance BP와 메뉴 맵 액터를 보존하고 메뉴 맵의 GameMode override만 설정한다. 다른 부모를 가진 기존 동명 WBP는 덮어쓰지 않는다.

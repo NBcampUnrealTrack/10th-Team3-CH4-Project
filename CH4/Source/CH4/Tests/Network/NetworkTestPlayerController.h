@@ -18,6 +18,8 @@ public:
 	FString DescribeReadiness() const;
 	UFUNCTION(Exec)
 	void NetworkTestActivate();
+	UFUNCTION(Exec)
+	void NetworkTestLeaveSession();
 	const FString& GetLastTestAction() const
 	{
 		return LastTestAction;

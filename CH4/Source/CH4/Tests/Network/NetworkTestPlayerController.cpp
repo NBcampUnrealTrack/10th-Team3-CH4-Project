@@ -10,6 +10,8 @@
 #include "NetworkTestGameMode.h"
 #include "NetworkTestGameState.h"
 #include "NetworkTestTarget.h"
+#include "NetworkTestSessionSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "TimerManager.h"
 
 void ANetworkTestPlayerController::BeginPlay()
@@ -19,8 +21,18 @@ void ANetworkTestPlayerController::BeginPlay()
 	// server-side remote controller must not be mistaken for a second client.
 	if (IsLocalController())
 	{
+		SetInputMode(FInputModeGameOnly());
+		bShowMouseCursor = false;
 		GetWorldTimerManager().SetTimer(ReportTimer, this,
 			&ANetworkTestPlayerController::ReportConnection, 0.25f, true);
+	}
+}
+
+void ANetworkTestPlayerController::NetworkTestLeaveSession()
+{
+	if (IsLocalController())
+	{
+		GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->LeaveSession();
 	}
 }
 

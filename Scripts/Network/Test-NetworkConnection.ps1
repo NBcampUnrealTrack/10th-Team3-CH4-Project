@@ -34,6 +34,7 @@ function Start-Peer([string]$Label, [string]$Url, [int]$ListenPort, [string[]]$O
     $arguments = @(
         ('"{0}"' -f $projectFile), ('"{0}"' -f $Url), '-game', '-nullrhi',
         '-nosound', '-unattended', '-nop4', '-nosplash', '-NoVSync',
+        '-nosteam', '-ini:Engine:[OnlineSubsystem]:DefaultPlatformService=NULL',
         '-log', '-forcelogflush', ('-abslog="{0}"' -f $logFile), "-port=$ListenPort"
     )
     if ($Url -notmatch '\?Name=(PeerA|PeerB|Overflow)')
