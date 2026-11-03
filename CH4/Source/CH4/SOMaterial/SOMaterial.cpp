@@ -5,6 +5,8 @@
 #include "Net/UnrealNetwork.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/Character.h"
+#include "CoreGlobals.h"
+#include "Engine/ReplicatedState.h"
 
 // Sets default values
 ASOMaterial::ASOMaterial()
@@ -61,16 +63,20 @@ void ASOMaterial::BeginPlay()
 
 void ASOMaterial::OnRep_State()
 {
+	LogDropDiag(TEXT("OnRep_State"));
 	ApplyState();
 }
 
 void ASOMaterial::OnRep_Leader()
 {
+	LogDropDiag(TEXT("OnRep_Leader"));
 	ApplyState();
 }
 
 void ASOMaterial::ApplyState()
 {
+	LogDropDiag(TEXT("ApplyState.Begin"));
+
 	if (State == EMaterialState::Carried)
 	{
 		USceneComponent* GrabPoint = FindGrabPoint(Leader);
@@ -83,13 +89,26 @@ void ASOMaterial::ApplyState()
 		MeshComponent->SetSimulatePhysics(false);
 		MeshComponent->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 		AttachToComponent(GrabPoint, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+
+		if (MeshComponent->GetAttachParent() == GrabPoint)
+		{
+			bDropDiagArmed = true;
+			LogDropDiag(TEXT("Carried.Applied"));
+		}
 		return;
 	}
 
+	if (State == EMaterialState::Free)
+	{
+		LogDropDiag(TEXT("Free.BeforeDetach"));
+	}
+
 	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	LogDropDiag(TEXT("ApplyState.AfterDetach"));
+
 	MeshComponent->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
 	MeshComponent->SetSimulatePhysics(State == EMaterialState::Free);
-
+	LogDropDiag(TEXT("ApplyState.End"));
 
 }
 
@@ -103,5 +122,50 @@ USceneComponent* ASOMaterial::FindGrabPoint(ACharacter* Character) const
 	return Character->FindComponentByTag<USceneComponent>(TEXT("GrabPoint"));
 }
 
+void ASOMaterial::LogDropDiag(const TCHAR* Event, const FString& Detail) const
+{
+	if (!bDropDiagArmed)
+	{
+		return;
+	}
 
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("[DropDiag] %s %s %s frame=%llu state=%d attached=%d sim=%d pos=%s %s"),
+		GetNetMode() == NM_Client ? TEXT("Client") : TEXT("Server"),
+		*GetName(),
+		Event,
+		static_cast<unsigned long long>(GFrameCounter),
+		static_cast<int32>(State),
+		MeshComponent->GetAttachParent() != nullptr,
+		MeshComponent->IsSimulatingPhysics(),
+		*MeshComponent->GetComponentLocation().ToCompactString(),
+		*Detail);
+}
+
+void ASOMaterial::OnRep_ReplicatedMovement()
+{
+	if (bDropDiagArmed)
+	{
+		const FRepMovement& Movement = GetReplicatedMovement();
+
+		LogDropDiag(
+			TEXT("MoveRep.BeforeSuper"),
+			FString::Printf(
+				TEXT("repPhysics=%d target=%s"),
+				static_cast<int32>(Movement.bRepPhysics),
+				*Movement.Location.ToCompactString()));
+	}
+
+	Super::OnRep_ReplicatedMovement();
+	LogDropDiag(TEXT("MoveRep.AfterSuper"));
+}
+
+void ASOMaterial::OnRep_AttachmentReplication()
+{
+	LogDropDiag(TEXT("AttachRep.BeforeSuper"));
+	Super::OnRep_AttachmentReplication();
+	LogDropDiag(TEXT("AttachRep.AfterSuper"));
+}
 

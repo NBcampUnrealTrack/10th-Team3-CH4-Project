@@ -68,4 +68,13 @@ private:
 	void ApplyState();
 
 	USceneComponent* FindGrabPoint(ACharacter* Character) const;
+
+private:
+	bool bDropDiagArmed = false;
+	void LogDropDiag(const TCHAR* Event, const FString& Detail = FString()) const;
+
+protected:
+	virtual void OnRep_ReplicatedMovement() override;
+	virtual void OnRep_AttachmentReplication() override;
+
 };
