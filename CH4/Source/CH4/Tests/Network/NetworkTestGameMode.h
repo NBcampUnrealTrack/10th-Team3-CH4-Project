@@ -4,6 +4,8 @@
 #include "GameFramework/GameModeBase.h"
 #include "NetworkTestGameMode.generated.h"
 
+class ANetworkTestTarget;
+
 DECLARE_LOG_CATEGORY_EXTERN(LogNetworkTest, Log, All);
 
 // Connection/readiness fixture only. Select on L_NetworkTest, not the production map.
@@ -15,6 +17,10 @@ class CH4_API ANetworkTestGameMode : public AGameModeBase
 public:
 	ANetworkTestGameMode();
 	virtual void InitGameState() override;
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	FName TryActivateTestTarget(APlayerController* Requester, FGuid RoundId, int32 Generation,
+		APawn* ClaimedPawn, AActor* TargetActor, int32 RequestIndex);
 	void ConfirmInitialData(APlayerController* Requester, const FGuid& RoundId,
 		int32 Generation, APawn* ObservedPawn);
 	virtual void PreLogin(const FString& Options, const FString& Address,
@@ -33,4 +39,8 @@ private:
 	bool IsParticipantReady(APlayerController* Participant, APawn* ExpectedPawn) const;
 	TSet<TWeakObjectPtr<APlayerController>> Participants;
 	TMap<TWeakObjectPtr<APlayerController>, TWeakObjectPtr<APawn>> ReadyPlayers;
+	void RetireTestTarget();
+	FTimerHandle RetireTargetTimer;
+	UPROPERTY()
+	TArray<TObjectPtr<ANetworkTestTarget>> TestTargets;
 };

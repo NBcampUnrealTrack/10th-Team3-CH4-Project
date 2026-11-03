@@ -1,6 +1,7 @@
 #include "NetworkTestPlayerController.h"
 
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
@@ -8,6 +9,7 @@
 #include "Misc/Parse.h"
 #include "NetworkTestGameMode.h"
 #include "NetworkTestGameState.h"
+#include "NetworkTestTarget.h"
 #include "TimerManager.h"
 
 void ANetworkTestPlayerController::BeginPlay()
@@ -74,6 +76,7 @@ void ANetworkTestPlayerController::ReportConnection()
 		}
 		bAppliedTestName = true;
 	}
+	RunAuthorityProbe();
 	CheckInitialData();
 	const FString Snapshot = DescribeConnection();
 	if (Snapshot != LastSnapshot)
@@ -90,6 +93,117 @@ void ANetworkTestPlayerController::ServerConfirmInitialData_Implementation(
 	{
 		Mode->ConfirmInitialData(this, RoundId, Generation, ObservedPawn);
 	}
+}
+
+ANetworkTestTarget* ANetworkTestPlayerController::FindTestTarget(int32 TargetIndex) const
+{
+	for (TActorIterator<ANetworkTestTarget> It(GetWorld()); It; ++It)
+	{
+		if (IsValid(*It) && It->GetActivation().TargetIndex == TargetIndex)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+void ANetworkTestPlayerController::NetworkTestActivate()
+{
+	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+	if (IsLocalController() && State)
+	{
+		const FNetworkTestReadinessSnapshot& Snapshot = State->GetReadiness();
+		ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, GetPawn(), FindTestTarget(0), 0);
+	}
+}
+
+void ANetworkTestPlayerController::ServerTryActivateTestTarget_Implementation(FGuid RoundId,
+	int32 Generation, APawn* ClaimedPawn, AActor* TargetActor, int32 RequestIndex)
+{
+	if (ANetworkTestGameMode* Mode = GetWorld()->GetAuthGameMode<ANetworkTestGameMode>())
+	{
+		// Identity is this owning controller, never a client-supplied player ID.
+		const FName Result = Mode->TryActivateTestTarget(this, RoundId, Generation,
+			ClaimedPawn, TargetActor, RequestIndex);
+		ClientTestActivationResult(RequestIndex, Result);
+	}
+}
+
+void ANetworkTestPlayerController::ClientTestActivationResult_Implementation(int32 RequestIndex, FName Result)
+{
+	LastTestAction = FString::Printf(TEXT("MOCK action: %s"), *Result.ToString());
+	UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST ActionResult Request=%d Result=%s"),
+		RequestIndex, *Result.ToString());
+}
+
+void ANetworkTestPlayerController::RunAuthorityProbe()
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("NetworkTestAuthority")) || bSentAuthorityProbe)
+	{
+		return;
+	}
+	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+	ANetworkTestTarget* Near = FindTestTarget(0);
+	ANetworkTestTarget* Far = FindTestTarget(1);
+	if (!State || !State->GetReadiness().RoundId.IsValid() || !GetPawn() || !Near || !Far)
+	{
+		return;
+	}
+	if (ANetworkTestTarget* Disposable = FindTestTarget(2))
+	{
+		RetiringTarget = Disposable;
+		bObservedRetiringTarget = true;
+	}
+	const FNetworkTestReadinessSnapshot& Snapshot = State->GetReadiness();
+	if (!Snapshot.bStarted)
+	{
+		if (!bSentEarlyAction)
+		{
+			bSentEarlyAction = true;
+			ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, GetPawn(), Near, 1);
+		}
+		return;
+	}
+	if (!bObservedRetiringTarget || RetiringTarget.IsValid())
+	{
+		return;
+	}
+	APawn* OtherPawn = nullptr;
+	for (APlayerState* PS : State->PlayerArray)
+	{
+		if (IsValid(PS) && PS != PlayerState && IsValid(PS->GetPawn()))
+		{
+			OtherPawn = PS->GetPawn();
+		}
+	}
+	if (!OtherPawn)
+	{
+		return;
+	}
+	bSentAuthorityProbe = true;
+	UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST RetiredTargetObserved Mock=1"));
+	ServerTryActivateTestTarget(FGuid::NewGuid(), Snapshot.Generation, GetPawn(), Near, 2);
+	ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation - 1, GetPawn(), Near, 3);
+	ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, OtherPawn, Near, 4);
+	ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, GetPawn(), nullptr, 5);
+	ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, GetPawn(), GetPawn(), 6);
+	ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, GetPawn(), Far, 7);
+	// A destroyed actor resolves to null here, as it can on a delayed network request.
+	ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, GetPawn(), RetiringTarget.Get(), 8);
+	FString Winner;
+	FParse::Value(FCommandLine::Get(), TEXT("NetworkTestAuthorityWinner="), Winner);
+	const bool bSendValid = Winner == TEXT("Race")
+		|| (Winner == TEXT("Host") && HasAuthority())
+		|| (Winner == TEXT("Client") && !HasAuthority());
+	if (bSendValid)
+	{
+		// Bounded duplicate requests. RequestIndex is diagnostic, not an idempotency key.
+		for (int32 Index = 0; Index < 10; ++Index)
+		{
+			ServerTryActivateTestTarget(Snapshot.RoundId, Snapshot.Generation, GetPawn(), Near, 100);
+		}
+	}
+	UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST AuthorityProbeSent ValidRequests=%d Mock=1"), bSendValid ? 10 : 0);
 }
 
 void ANetworkTestPlayerController::CheckInitialData()
@@ -194,5 +308,6 @@ void ANetworkTestHUD::DrawHUD()
 		DrawText(PC->DescribeConnection(), FLinearColor::White, 20, 45);
 		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump"), FLinearColor::White, 20, 70);
 		DrawText(PC->DescribeReadiness(), FLinearColor::Yellow, 20, 95);
+		DrawText(PC->GetLastTestAction(), FLinearColor::White, 20, 120);
 	}
 }

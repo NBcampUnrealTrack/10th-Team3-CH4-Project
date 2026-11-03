@@ -3,12 +3,17 @@ param(
     [string]$EngineRoot = 'C:/Program Files/Epic Games/UE_5.8',
     [ValidateRange(1024, 65533)][int]$Port = 17777,
     [ValidateRange(15, 300)][int]$TimeoutSeconds = 90,
-    [switch]$Readiness
+    [switch]$Readiness,
+    [switch]$Authority
 )
 
 # Real listen-server + client processes. Requires a built editor and generated map.
 # NullRHI verifies connections/replication only, not rendering or input feel.
 $ErrorActionPreference = 'Stop'
+if ($Readiness -and $Authority)
+{
+    throw 'Choose either -Readiness or -Authority.'
+}
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $projectFile = Join-Path $repoRoot 'CH4/CH4.uproject'
 $editor = Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
@@ -119,6 +124,18 @@ function Assert-NoStart($HostPeer, $ClientPeer)
     }
 }
 
+function Get-Activation($Peer, [int]$TargetIndex)
+{
+    $pattern = 'NET_TEST Target Index=' + $TargetIndex + ' Count=(\d+) Activator=(-?\d+) Mock=1'
+    $snapshots = [regex]::Matches((Read-PeerLog $Peer), $pattern)
+    if ($snapshots.Count -gt 0)
+    {
+        $latest = $snapshots[$snapshots.Count - 1]
+        return [pscustomobject]@{ Count = [int]$latest.Groups[1].Value; Activator = [int]$latest.Groups[2].Value }
+    }
+    return $null
+}
+
 function Assert-HealthyPeers($Peers)
 {
     foreach ($peer in $Peers)
@@ -146,6 +163,107 @@ function Stop-OwnedPeers
 
 try
 {
+    if ($Authority)
+    {
+        foreach ($winner in @('Host', 'Client', 'Race'))
+        {
+            Write-Output "RUN: Authority-$winner (MOCK target activation)"
+            $options = @('-NetworkTestAuthority', '-NetworkTestReadyDelay=3', "-NetworkTestAuthorityWinner=$winner")
+            $listen = Start-Peer "Authority-$winner-host" '/Game/Project/Tests/Network/L_NetworkTest?listen?Name=PeerA' $Port $options
+            Wait-Condition { Get-Snapshot $listen 'ListenServer' 1 } 'host owns one pawn'
+            $client = Start-Peer "Authority-$winner-client" "127.0.0.1:$Port`?Name=PeerB" ($Port + 1) $options
+            Wait-Condition {
+                (Read-PeerLog $listen) -match 'NET_TEST AuthorityProbeSent ' -and
+                    (Read-PeerLog $client) -match 'NET_TEST AuthorityProbeSent '
+            } 'both owners observed actual target destruction and sent their probes'
+            $expectedDuplicates = if ($winner -eq 'Race') { 19 } else { 9 }
+            Wait-Condition {
+                [regex]::Matches((Read-PeerLog $listen), 'NET_TEST Action Player=\d+ Request=100 Result=AlreadyActivated').Count -eq $expectedDuplicates
+            } 'all duplicate requests processed'
+            Wait-Condition {
+                $hostTarget = Get-Activation $listen 0
+                $clientTarget = Get-Activation $client 0
+                $hostTarget -and $clientTarget -and $hostTarget.Count -eq 1 -and $clientTarget.Count -eq 1 -and
+                    $hostTarget.Activator -eq $clientTarget.Activator
+            } 'target state replicated to both peers'
+            $expectedRejections = @{
+                1 = 'NotReady'; 2 = 'StaleInitialization'; 3 = 'StaleInitialization'
+                4 = 'InvalidOwnerOrPawn'; 5 = 'InvalidTarget'; 6 = 'InvalidTarget'
+                7 = 'OutOfRange'; 8 = 'InvalidTarget'
+            }
+            Wait-Condition {
+                foreach ($peer in @($listen, $client))
+                {
+                    $log = Read-PeerLog $peer
+                    foreach ($index in $expectedRejections.Keys)
+                    {
+                        if ($log -notmatch "NET_TEST ActionResult Request=$index Result=$($expectedRejections[$index])")
+                        {
+                            return $false
+                        }
+                    }
+                }
+                return $true
+            } 'each requesting owner received every expected rejection'
+            Start-Sleep -Seconds 2
+            Assert-HealthyPeers @($listen, $client)
+            $hostLog = Read-PeerLog $listen
+            $actions = [regex]::Matches($hostLog,
+                'NET_TEST Action Player=(\d+) Request=(\d+) Result=(\w+) Before=(\d+) After=(\d+) Mock=1')
+            $accepted = @($actions | Where-Object { $_.Groups[3].Value -eq 'Accepted' })
+            if ($accepted.Count -ne 1 -or $actions.Count -ne (17 + $expectedDuplicates))
+            {
+                throw 'Unexpected action count or more than one accepted mutation.'
+            }
+            foreach ($action in $actions)
+            {
+                $before = [int]$action.Groups[4].Value
+                $after = [int]$action.Groups[5].Value
+                if ($action.Groups[3].Value -eq 'Accepted')
+                {
+                    if ($before -ne 0 -or $after -ne 1)
+                    {
+                        throw 'Accepted action did not perform exactly one transition.'
+                    }
+                }
+                elseif ($before -ne $after)
+                {
+                    throw 'Rejected/duplicate request changed target state.'
+                }
+            }
+            $hostView = Get-Snapshot $listen 'ListenServer' 2
+            $clientView = Get-Snapshot $client 'Client' 2
+            $actualWinner = (Get-Activation $listen 0).Activator
+            $allowedIds = @([int]$hostView.Groups[1].Value, [int]$clientView.Groups[1].Value)
+            if ($actualWinner -notin $allowedIds -or
+                ($winner -eq 'Host' -and $actualWinner -ne $allowedIds[0]) -or
+                ($winner -eq 'Client' -and $actualWinner -ne $allowedIds[1]))
+            {
+                throw 'Server-derived activator does not match the requesting owner.'
+            }
+            foreach ($peer in @($listen, $client))
+            {
+                $log = Read-PeerLog $peer
+                if ((Get-Activation $peer 1).Count -ne 0 -or
+                    $log -notmatch 'NET_TEST RetiredTargetObserved Mock=1' -or
+                    $log -match 'NET_TEST Target Index=\d+ Count=[2-9]')
+                {
+                    throw 'Missing destruction evidence or unexpected target mutation.'
+                }
+            }
+            if ($hostLog -notmatch 'NET_TEST TargetRetired Index=2 Count=0')
+            {
+                throw 'Disposable target was not destroyed by the server without activation.'
+            }
+            $results.Add([pscustomobject]@{
+                Scenario = "Authority-$winner"; Status = 'PASS'; Mock = $true
+                Accepted = 1; Rejected = 16; Duplicates = $expectedDuplicates; Activator = $actualWinner
+            })
+            Write-Output "PASS: Authority-$winner ownership, validation, no rejected mutations and replication (MOCK)"
+            Stop-OwnedPeers
+        }
+        return
+    }
     if ($Readiness)
     {
         foreach ($scenario in @('Delayed-client', 'Delayed-host', 'Disconnect-before-ready'))

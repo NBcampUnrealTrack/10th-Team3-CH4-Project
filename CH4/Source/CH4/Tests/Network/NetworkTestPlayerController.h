@@ -5,6 +5,8 @@
 #include "GameFramework/PlayerController.h"
 #include "NetworkTestPlayerController.generated.h"
 
+class ANetworkTestTarget;
+
 // Observes replicated fixture data and acknowledges it through the owned RPC.
 UCLASS(NotBlueprintable)
 class CH4_API ANetworkTestPlayerController : public APlayerController
@@ -14,6 +16,12 @@ class CH4_API ANetworkTestPlayerController : public APlayerController
 public:
 	FString DescribeConnection() const;
 	FString DescribeReadiness() const;
+	UFUNCTION(Exec)
+	void NetworkTestActivate();
+	const FString& GetLastTestAction() const
+	{
+		return LastTestAction;
+	}
 
 protected:
 	virtual void BeginPlay() override;
@@ -22,6 +30,15 @@ protected:
 private:
 	void ReportConnection();
 	void CheckInitialData();
+	void RunAuthorityProbe();
+	ANetworkTestTarget* FindTestTarget(int32 TargetIndex) const;
+
+	UFUNCTION(Server, Reliable)
+	void ServerTryActivateTestTarget(FGuid RoundId, int32 Generation, APawn* ClaimedPawn,
+		AActor* TargetActor, int32 RequestIndex);
+
+	UFUNCTION(Client, Reliable)
+	void ClientTestActivationResult(int32 RequestIndex, FName Result);
 
 	UFUNCTION(Server, Reliable)
 	void ServerConfirmInitialData(FGuid RoundId, int32 Generation, APawn* ObservedPawn);
@@ -35,6 +52,11 @@ private:
 	double ObservedAt = 0.0;
 	bool bSentInitialData = false;
 	bool bRequestedTestDisconnect = false;
+	bool bSentEarlyAction = false;
+	bool bObservedRetiringTarget = false;
+	bool bSentAuthorityProbe = false;
+	TWeakObjectPtr<ANetworkTestTarget> RetiringTarget;
+	FString LastTestAction = TEXT("MOCK action: console command NetworkTestActivate");
 };
 
 UCLASS(NotBlueprintable)

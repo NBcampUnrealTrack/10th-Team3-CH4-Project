@@ -4,9 +4,13 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "NetworkTestCharacter.h"
 #include "NetworkTestGameState.h"
 #include "NetworkTestPlayerController.h"
+#include "NetworkTestTarget.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY(LogNetworkTest);
 
@@ -42,6 +46,93 @@ void ANetworkTestGameMode::InvalidateReadiness()
 		State->Readiness.ReadyCount = 0;
 	}
 	State->PublishReadiness();
+}
+
+void ANetworkTestGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+	// Fixed geometry for L_NetworkTest only: near, out-of-range, and disposable.
+	const TArray<FVector> Locations = { FVector(150, 0, 120), FVector(2000, 0, 120), FVector(150, 100, 120) };
+	for (int32 Index = 0; Index < Locations.Num(); ++Index)
+	{
+		ANetworkTestTarget* Target = GetWorld()->SpawnActor<ANetworkTestTarget>(Locations[Index], FRotator::ZeroRotator);
+		if (ensure(Target))
+		{
+			Target->Activation.TargetIndex = Index;
+			TestTargets.Add(Target);
+			Target->PublishActivation();
+		}
+	}
+}
+
+void ANetworkTestGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(RetireTargetTimer);
+	Super::EndPlay(EndPlayReason);
+}
+
+void ANetworkTestGameMode::RetireTestTarget()
+{
+	if (TestTargets.IsValidIndex(2) && IsValid(TestTargets[2]))
+	{
+		UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST TargetRetired Index=2 Count=%d"),
+			TestTargets[2]->Activation.ActivationCount);
+		TestTargets[2]->Destroy();
+		TestTargets[2] = nullptr;
+	}
+}
+
+FName ANetworkTestGameMode::TryActivateTestTarget(APlayerController* Requester, FGuid RoundId,
+	int32 Generation, APawn* ClaimedPawn, AActor* TargetActor, int32 RequestIndex)
+{
+	if (!HasAuthority())
+	{
+		return TEXT("NoAuthority");
+	}
+	ANetworkTestTarget* Target = Cast<ANetworkTestTarget>(TargetActor);
+	const ANetworkTestGameState* State = GetGameState<ANetworkTestGameState>();
+	const FNetworkTestReadinessSnapshot& Readiness = State->GetReadiness();
+	const int32 Before = IsValid(Target) ? Target->Activation.ActivationCount : 0;
+	FName Result;
+	if (Readiness.RoundId != RoundId || Readiness.Generation != Generation)
+	{
+		Result = TEXT("StaleInitialization");
+	}
+	else if (!Readiness.bStarted)
+	{
+		Result = TEXT("NotReady");
+	}
+	else if (!IsParticipantReady(Requester, ClaimedPawn))
+	{
+		Result = TEXT("InvalidOwnerOrPawn");
+	}
+	else if (!IsValid(Target) || Target->GetWorld() != GetWorld() || !TestTargets.Contains(Target))
+	{
+		Result = TEXT("InvalidTarget");
+	}
+	else if (FVector::DistSquared(Requester->GetPawn()->GetActorLocation(), Target->GetActorLocation())
+		> FMath::Square(350.0f))
+	{
+		Result = TEXT("OutOfRange");
+	}
+	else if (Target->Activation.ActivationCount != 0)
+	{
+		Result = TEXT("AlreadyActivated");
+	}
+	else
+	{
+		// The fixture's terminal state provides idempotence; Reliable RPC alone does not.
+		Target->Activation.ActivationCount = 1;
+		Target->Activation.ActivatorId = Requester->PlayerState->GetPlayerId();
+		Target->PublishActivation();
+		Result = TEXT("Accepted");
+	}
+	const int32 After = IsValid(Target) ? Target->Activation.ActivationCount : 0;
+	UE_LOG(LogNetworkTest, Display,
+		TEXT("NET_TEST Action Player=%d Request=%d Result=%s Before=%d After=%d Mock=1"),
+		IsValid(Requester) && Requester->PlayerState ? Requester->PlayerState->GetPlayerId() : INDEX_NONE,
+		RequestIndex, *Result.ToString(), Before, After);
+	return Result;
 }
 
 bool ANetworkTestGameMode::IsParticipantReady(APlayerController* Participant, APawn* ExpectedPawn) const
@@ -100,6 +191,11 @@ void ANetworkTestGameMode::ConfirmInitialData(APlayerController* Requester, cons
 		Snapshot.bStarted = true;
 		++Snapshot.StartCount;
 		Snapshot.ServerStartTime = State->GetServerWorldTimeSeconds();
+		if (FParse::Param(FCommandLine::Get(), TEXT("NetworkTestAuthority")))
+		{
+			GetWorldTimerManager().SetTimer(RetireTargetTimer, this,
+				&ANetworkTestGameMode::RetireTestTarget, 15.0f, false);
+		}
 		// todo: 실제 시작/지급은 담당 GameMode·인벤토리 계약 합의 후 연결한다.
 		UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST MockStart Round=%s Generation=%d Starts=%d"),
 			*Snapshot.RoundId.ToString(), Generation, Snapshot.StartCount);
