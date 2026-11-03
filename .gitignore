@@ -22,3 +22,7 @@ Saved/
 # Visual Studio cache
 .vs/
 *.ipch
+
+# Local agent instructions and documentation
+AGENTS.md
+docs/
