@@ -42,4 +42,15 @@ void ASOPickupItem::SetQuantity(int32 NewQuantity)
 	Quantity = NewQuantity;
 }
 
+void ASOPickupItem::InitItem(FName NewItemID, int32 NewQuantity, int32 NewRemainingAmount)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	ItemID = NewItemID;
+	Quantity = NewQuantity;
+	RemainingAmount = NewRemainingAmount;
+}
+
 

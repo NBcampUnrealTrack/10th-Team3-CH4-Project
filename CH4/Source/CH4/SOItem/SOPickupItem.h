@@ -37,10 +37,18 @@ private:
 public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	
+	UFUNCTION(BlueprintPure, Category = "Pickup")	
 	FName GetItemID() const { return ItemID; }
+
+	UFUNCTION(BlueprintPure, Category = "Pickup")
 	int32 GetQuantity() const { return Quantity; }
+
+	UFUNCTION(BlueprintPure, Category = "Pickup")	
 	int32 GetRemainingAmount() const { return RemainingAmount; }
 
 	void SetQuantity(int32 NewQuantity);
+
+	void InitItem(FName NewItemID, int32 NewQuantity, int32 NewRemainingAmount);
+
 
 };

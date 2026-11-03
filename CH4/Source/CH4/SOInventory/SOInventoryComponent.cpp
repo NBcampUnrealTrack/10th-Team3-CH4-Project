@@ -434,6 +434,51 @@ void USOInventoryComponent::Server_CancelDrag_Implementation(USOInventoryCompone
 	SourceInventory->UnlockSlot(SourceSlot, GetOwnerPlayerState());
 }
 
+void USOInventoryComponent::Server_DropSlot_Implementation(USOInventoryComponent* SourceInventory, int32 SourceSlot)
+{
+	APlayerState* Me = GetOwnerPlayerState();
+
+	if (!Me || !CanAccessInventory(SourceInventory))
+	{
+		return;
+	}
+
+	const FInventorySlot* Source = SourceInventory->GetSlot(SourceSlot);
+
+	if (!Source || Source->LockOwner != Me || Source->LockType != EInventoryLockType::Drag)
+	{
+		return;
+	}
+
+	FName ItemID = Source->ItemID;
+	int32 Quantity = Source->Quantity;
+	int32 RemainingAmount = Source->RemainingAmount;
+
+	const FSOItemData* ItemData = SourceInventory->FindItemData(ItemID);
+
+	if (!ItemData || !ItemData->PickupClass)
+	{
+		SourceInventory->UnlockSlot(SourceSlot, Me);
+		return;
+	}
+
+	FVector DropLocation = GetOwner()->GetActorLocation() + GetOwner()->GetActorForwardVector() * 50.f - FVector(0.f, 0.f, 80.f);
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+	ASOPickupItem* Dropped = GetWorld()->SpawnActor<ASOPickupItem>(ItemData->PickupClass, DropLocation, FRotator::ZeroRotator, SpawnParams);
+
+	if (!Dropped)
+	{
+		SourceInventory->UnlockSlot(SourceSlot, Me);
+		return;
+	}
+
+	Dropped->InitItem(ItemID, Quantity, RemainingAmount);
+	SourceInventory->RemoveFromSlot(SourceSlot, Quantity);
+}
+
 bool USOInventoryComponent::CanAccessInventory(const USOInventoryComponent* Inventory) const
 {
 	if (!Inventory)

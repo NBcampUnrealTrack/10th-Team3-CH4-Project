@@ -6,6 +6,7 @@
 
 class APlayerState;
 class UTexture2D;
+class ASOPickupItem;
 
 UENUM(BlueprintType)
 enum class EInventoryLockType : uint8
@@ -68,4 +69,7 @@ struct FSOItemData : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item", meta = (ClampMin = "0"))
 	int32 MaxRemainingAmount = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item")
+	TSubclassOf<ASOPickupItem> PickupClass;
 };

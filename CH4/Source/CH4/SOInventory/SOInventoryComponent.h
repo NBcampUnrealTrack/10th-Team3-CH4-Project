@@ -105,6 +105,9 @@ public:
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
 	void Server_CancelDrag(USOInventoryComponent* SourceInventory, int32 SourceSlot);
 
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
+	void Server_DropSlot(USOInventoryComponent* SourceInventory, int32 SourceSlot);
+
 private:
 	UPROPERTY(EditDefaultsOnly, Category = "Inventory")
 	float MaxBackpackAccessDistance = 300.f;
