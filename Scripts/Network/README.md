@@ -119,3 +119,18 @@ runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정�
 로컬 회귀 runner는 `-nosteam` 및 `DefaultPlatformService=NULL`을 강제한다. 프로젝트의 Steam 설정과 별도로 기존 직접 IP 연결/준비/권한 계약을 검증하며, Steam 연결 성공을 증명하지 않는다.
 
 `SetupNetworkTestMenu.py`는 에디터 종료 후 실행한다. 기존 GameInstance BP와 메뉴 맵 액터를 보존하고 메뉴 맵의 GameMode override만 설정한다. 다른 부모를 가진 기존 동명 WBP는 덮어쓰지 않는다.
+
+## Steam VoIP 최소 시험
+
+음성 공급자는 Steam으로 선택했다. EOS 로비/로그인/별도 토큰 서버는 추가하지 않는다. Advanced Sessions의 Advanced Voice Library 노드는 OSS 음성 인터페이스를 사용한다. 현재 테스트 PC의 C++ StartTalking/StopTalking도 같은 StartNetworkedVoice/StopNetworkedVoice 경로를 호출한다.
+
+- DefaultEngine.ini: [OnlineSubsystem] bHasVoiceEnabled=true, [Voice] bEnabled=true.
+- DefaultGame.ini: [/Script/Engine.GameSession] bRequiresPushToTalk=true.
+- 같은 Steam 게임 세션에 접속한 후 L_NetworkTest에서 V를 누르는 동안 송신, 놓으면 중단. 메뉴 단계의 로비 음성이나 상시 송신은 구현하지 않았다.
+- 수동 진단 명령: NetworkTestStartVoice / NetworkTestStopVoice. Start 명령은 Stop 또는 맵 종료까지 송신 요청을 유지한다.
+- 방 나가기와 테스트 PC EndPlay에서 송신을 중단한다. 음성 입력은 Pawn이 아니라 PC에 있어 이동 준비 잠금과 독립적이다. 실제 생산 캐릭터/관전 컨트롤러 연동은 후속 작업이다.
+- 로컬/원격 Talker 등록은 엔진 Steam 세션의 등록 경로를 사용한다. 매 프레임 등록하거나 음성 데이터를 게임 RPC로 전송하지 않는다.
+- 두 PC에서 서로 다른 Steam 계정으로 같은 새 Development 패키지를 실행한다. Windows 마이크 접근 허용, 입력 장치와 헤드셋을 확인한다. Discord 등의 통화는 끄고 게임 음성만 들리는지 구분한다.
+- A→B, B→A 각각 V 누름/해제 시 송수신과 중단 확인, 호스트 교체, 방 나가기/재참가, 창 포커스 전환 시 송신 중단 여부를 확인한다.
+- 빌드 성공/키 입력 연결/HUD 안내는 실제 음성 송수신 성공을 뜻하지 않는다. -nosteam/-nosound/NullRHI 연결 runner는 Steam VoIP 검증이 아니다.
+- 상대 음소거 및 발화 표시 UI는 후속 범위. BP에서는 Mute Remote Talker / Un Mute Remote Talker / Is Local Player Talking / Is Remote Player Talking 노드를 사용할 수 있다. 원격 대상은 실제 UniqueNetId를 사용한다.

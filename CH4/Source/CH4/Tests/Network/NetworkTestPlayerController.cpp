@@ -1,5 +1,6 @@
 #include "NetworkTestPlayerController.h"
 
+#include "Components/InputComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
@@ -13,6 +14,31 @@
 #include "NetworkTestSessionSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "TimerManager.h"
+
+void ANetworkTestPlayerController::SetupInputComponent()
+{
+	Super::SetupInputComponent();
+	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &ThisClass::NetworkTestStartVoice);
+	InputComponent->BindKey(EKeys::V, IE_Released, this, &ThisClass::NetworkTestStopVoice);
+}
+
+void ANetworkTestPlayerController::NetworkTestStartVoice()
+{
+	if (IsLocalController())
+	{
+		// Same OSS voice path as Advanced Sessions Start Networked Voice.
+		// 테스트 코드 작성 필요: 두 Steam 계정의 패키지에서 실제 양방향 송수신을 확인한다.
+		StartTalking();
+	}
+}
+
+void ANetworkTestPlayerController::NetworkTestStopVoice()
+{
+	if (IsLocalController())
+	{
+		StopTalking();
+	}
+}
 
 void ANetworkTestPlayerController::BeginPlay()
 {
@@ -32,12 +58,14 @@ void ANetworkTestPlayerController::NetworkTestLeaveSession()
 {
 	if (IsLocalController())
 	{
+		NetworkTestStopVoice();
 		GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->LeaveSession();
 	}
 }
 
 void ANetworkTestPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	NetworkTestStopVoice();
 	GetWorldTimerManager().ClearTimer(ReportTimer);
 	Super::EndPlay(EndPlayReason);
 }
@@ -318,7 +346,7 @@ void ANetworkTestHUD::DrawHUD()
 	{
 		DrawText(TEXT("NETWORK TEST - MOCK initialization, no gameplay/inventory"), FLinearColor::Yellow, 20, 20);
 		DrawText(PC->DescribeConnection(), FLinearColor::White, 20, 45);
-		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump"), FLinearColor::White, 20, 70);
+		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump | Hold V: voice (Steam)"), FLinearColor::White, 20, 70);
 		DrawText(PC->DescribeReadiness(), FLinearColor::Yellow, 20, 95);
 		DrawText(PC->GetLastTestAction(), FLinearColor::White, 20, 120);
 	}

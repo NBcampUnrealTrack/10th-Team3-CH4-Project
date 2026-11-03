@@ -20,12 +20,17 @@ public:
 	void NetworkTestActivate();
 	UFUNCTION(Exec)
 	void NetworkTestLeaveSession();
+	UFUNCTION(Exec)
+	void NetworkTestStartVoice();
+	UFUNCTION(Exec)
+	void NetworkTestStopVoice();
 	const FString& GetLastTestAction() const
 	{
 		return LastTestAction;
 	}
 
 protected:
+	virtual void SetupInputComponent() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
