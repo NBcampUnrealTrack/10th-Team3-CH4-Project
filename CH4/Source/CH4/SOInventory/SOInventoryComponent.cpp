@@ -6,6 +6,9 @@
 #include "../SOItem/SOPickupItem.h"
 #include "../SOInventory/SOBackpack.h"
 #include "EngineUtils.h"
+#include "Engine/DataTable.h" 
+#include "GameFramework/PlayerState.h"	
+#include "GameFramework/Pawn.h"
 
 // Sets default values for this component's properties
 USOInventoryComponent::USOInventoryComponent()
@@ -186,7 +189,7 @@ void USOInventoryComponent::TryPickup(ASOPickupItem* PickupItem)
 		if (SlotIndex == INDEX_NONE && BackpackInventory)
 		{
 			TargetInventory = BackpackInventory;
-			SlotIndex = BackpackInventory->FindEmptySlotIndex();
+			SlotIndex = BackpackInventory->FindStackableSlotIndex(ItemID);
 		}
 
 		if (SlotIndex == INDEX_NONE)
@@ -306,6 +309,160 @@ void USOInventoryComponent::RequestEquipBackpack()
 	{
 		Server_TryEquipBackpack(NearestBackpack);
 	}
+}
+
+bool USOInventoryComponent::TryLockSlot(int32 SlotIndex, EInventoryLockType LockType, APlayerState* Locker)
+{
+	if (!GetOwner() -> HasAuthority() || !InventorySlots.IsValidIndex(SlotIndex) || !Locker)
+	{
+		return false;
+	}
+
+	FInventorySlot& Slot = InventorySlots[SlotIndex];
+
+	if (Slot.IsLocked() || Slot.IsEmpty())
+	{
+		return false;
+	}
+
+	Slot.LockType = LockType;
+	Slot.LockOwner = Locker;
+	
+	NotifyInventoryChanged();
+	return true;
+}
+
+void USOInventoryComponent::UnlockSlot(int32 SlotIndex, APlayerState* Locker)
+{
+	if (!GetOwner()->HasAuthority() || !InventorySlots.IsValidIndex(SlotIndex))
+	{
+		return;
+	}
+
+	FInventorySlot& Slot = InventorySlots[SlotIndex];
+
+	if (Slot.LockOwner != Locker)
+	{
+		return;
+	}
+
+	Slot.LockType = EInventoryLockType::None;
+	Slot.LockOwner = nullptr;
+
+	NotifyInventoryChanged();
+}
+
+void USOInventoryComponent::RemoveFromSlot(int32 SlotIndex, int32 Amount)
+{
+	if (!InventorySlots.IsValidIndex(SlotIndex) || !GetOwner()->HasAuthority() || Amount <= 0)
+	{
+		return;
+	}
+
+	FInventorySlot& Slot = InventorySlots[SlotIndex];
+
+	Slot.Quantity -= Amount;
+
+	if (Slot.Quantity <= 0)
+	{
+		Slot.Clear();
+	}
+
+	NotifyInventoryChanged();
+}
+
+const FInventorySlot* USOInventoryComponent::GetSlot(int32 SlotIndex) const
+{
+	if (!InventorySlots.IsValidIndex(SlotIndex))
+	{
+		return nullptr;
+	}
+
+	return &InventorySlots[SlotIndex];
+}
+
+void USOInventoryComponent::Server_EndDrag_Implementation(USOInventoryComponent* SourceInventory, int32 SourceSlot, USOInventoryComponent* TargetInventory, int32 TargetSlot)
+{
+	APlayerState* Me = GetOwnerPlayerState();
+
+	if (!Me || !CanAccessInventory(SourceInventory))
+	{
+		return;
+	}
+
+	const FInventorySlot* Source = SourceInventory->GetSlot(SourceSlot);
+
+	if (!Source || Source->LockOwner != Me || Source -> LockType != EInventoryLockType::Drag)
+	{
+		return;
+	}
+
+	FName ItemID = Source->ItemID;
+	int32 Quantity = Source->Quantity;
+	int32 RemainingAmount = Source->RemainingAmount;
+
+	bool bSameSlot = (SourceInventory == TargetInventory && SourceSlot == TargetSlot);
+
+	if (!bSameSlot && CanAccessInventory(TargetInventory))
+	{
+		int32 LeftCount = TargetInventory->AddItemToSlot(TargetSlot, ItemID, Quantity, RemainingAmount);
+		int32 MovedCount = Quantity - LeftCount;
+
+		SourceInventory->RemoveFromSlot(SourceSlot, MovedCount);
+	}
+
+	SourceInventory->UnlockSlot(SourceSlot, Me);
+}
+
+void USOInventoryComponent::Server_BeginDrag_Implementation(USOInventoryComponent* SourceInventory, int32 SourceSlot)
+{
+	if (!CanAccessInventory(SourceInventory))
+	{
+		return;
+	}
+
+	SourceInventory->TryLockSlot(SourceSlot, EInventoryLockType::Drag, GetOwnerPlayerState());
+}
+
+void USOInventoryComponent::Server_CancelDrag_Implementation(USOInventoryComponent* SourceInventory, int32 SourceSlot)
+{
+	if (!SourceInventory)
+	{
+		return;
+	}
+
+	SourceInventory->UnlockSlot(SourceSlot, GetOwnerPlayerState());
+}
+
+bool USOInventoryComponent::CanAccessInventory(const USOInventoryComponent* Inventory) const
+{
+	if (!Inventory)
+	{
+		return false;
+	}
+
+	if (Inventory == this)
+	{
+		return true;
+	}
+
+	ASOBackpack* Backpack = Cast<ASOBackpack>(Inventory->GetOwner());
+
+	if (!Backpack)
+	{
+		return false;
+	}
+
+	float Distance = FVector::Dist(GetOwner()->GetActorLocation(), Backpack->GetActorLocation());
+
+	return Distance <= MaxBackpackAccessDistance;
+}
+
+APlayerState* USOInventoryComponent::GetOwnerPlayerState() const
+{
+	APawn* Pawn = Cast<APawn>(GetOwner());
+
+	return Pawn ? Pawn->GetPlayerState() : nullptr;
 }
 
 void USOInventoryComponent::Server_TryEquipBackpack_Implementation(ASOBackpack* Backpack)

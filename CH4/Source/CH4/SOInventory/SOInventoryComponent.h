@@ -11,6 +11,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnInventorySlotsChanged);
 
 class ASOPickupItem;
 class ASOBackpack;
+class APlayerState;
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
 class CH4_API USOInventoryComponent : public UActorComponent
@@ -89,4 +90,27 @@ public:
 	
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
 	void RequestEquipBackpack();
+
+	bool TryLockSlot(int32 SlotIndex, EInventoryLockType LockType, APlayerState* Locker);
+	void UnlockSlot(int32 SlotIndex, APlayerState* Locker);
+	void RemoveFromSlot(int32 SlotIndex, int32 Amount);
+	const FInventorySlot* GetSlot(int32 SlotIndex) const;
+
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
+	void Server_BeginDrag(USOInventoryComponent* SourceInventory, int32 SourceSlot);
+
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
+	void Server_EndDrag(USOInventoryComponent* SourceInventory, int32 SourceSlot, USOInventoryComponent* TargetInventory, int32 TargetSlot);
+
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
+	void Server_CancelDrag(USOInventoryComponent* SourceInventory, int32 SourceSlot);
+
+private:
+	UPROPERTY(EditDefaultsOnly, Category = "Inventory")
+	float MaxBackpackAccessDistance = 300.f;
+
+	bool CanAccessInventory(const USOInventoryComponent* Inventory) const;
+	APlayerState* GetOwnerPlayerState() const;
+
+
 };
