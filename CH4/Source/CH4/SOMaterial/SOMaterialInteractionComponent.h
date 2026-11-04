@@ -43,7 +43,7 @@ private:
 	void Server_Release();
 
 	void TryGrab(ASOMaterial* Material);
-	void ReleaseCarried();
+	void ReleaseCarried(bool bForced);
 
 	ACharacter* GetOwnerCharacter() const;
 

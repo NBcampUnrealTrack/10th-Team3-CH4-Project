@@ -2,7 +2,7 @@
 
 
 #include "SOMaterialInteractionComponent.h"
-#include "SOMAterial.h"
+#include "SOMaterial.h"
 #include "GameFramework/Character.h"
 #include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
@@ -72,14 +72,15 @@ void USOMaterialInteractionComponent::RequestRelease()
 
 void USOMaterialInteractionComponent::ForceRelease()
 {
-	ReleaseCarried();
+	ReleaseCarried(true);
 }
 
 void USOMaterialInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (GetOwner() && GetOwner()->HasAuthority())
+	if (GetOwner() && GetOwner()->HasAuthority() &&
+		(EndPlayReason == EEndPlayReason::Destroyed || EndPlayReason == EEndPlayReason::RemovedFromWorld))
 	{
-		ReleaseCarried();
+		ReleaseCarried(true);
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -92,7 +93,7 @@ void USOMaterialInteractionComponent::Server_Grab_Implementation(ASOMaterial* Ma
 
 void USOMaterialInteractionComponent::Server_Release_Implementation()
 {
-	ReleaseCarried();
+	ReleaseCarried(false);
 }
 
 void USOMaterialInteractionComponent::TryGrab(ASOMaterial* Material)
@@ -127,7 +128,7 @@ void USOMaterialInteractionComponent::TryGrab(ASOMaterial* Material)
 
 	Material->SetState(EMaterialState::Carried, Me);
 
-	if (Material->GetState() != EMaterialState::Carried)
+	if (Material->GetState() != EMaterialState::Carried || Material->GetLeader() != Me)
 	{
 		return;
 	}
@@ -135,24 +136,20 @@ void USOMaterialInteractionComponent::TryGrab(ASOMaterial* Material)
 	CarriedMaterial = Material;
 }
 
-void USOMaterialInteractionComponent::ReleaseCarried()
+void USOMaterialInteractionComponent::ReleaseCarried(bool bForced)
 {
-	if (!GetOwner()->HasAuthority())
+	if (!GetOwner() || !GetOwner()->HasAuthority())
 	{
 		return;
 	}
 
-	ASOMaterial* Material = CarriedMaterial;
-	CarriedMaterial = nullptr;
+	ASOMaterial* Material = CarriedMaterial.Get();
+	ACharacter* Character = GetOwnerCharacter();
 
-	if (!IsValid(Material))
+	if (!IsValid(Material) || Material->GetState() != EMaterialState::Carried ||
+		Material->GetLeader() != Character || Material->TryRelease(Character, bForced))
 	{
-		return;
-	}
-
-	if (Material->GetState() == EMaterialState::Carried && Material->GetLeader() == GetOwnerCharacter())
-	{
-		Material->SetState(EMaterialState::Free, nullptr);
+		CarriedMaterial = nullptr;
 	}
 }
 

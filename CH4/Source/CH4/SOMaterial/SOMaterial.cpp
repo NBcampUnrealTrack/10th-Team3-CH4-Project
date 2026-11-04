@@ -1,171 +1,518 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
-
 #include "SOMaterial.h"
-#include "Net/UnrealNetwork.h"
-#include "Components/StaticMeshComponent.h"
-#include "GameFramework/Character.h"
-#include "CoreGlobals.h"
-#include "Engine/ReplicatedState.h"
 
-// Sets default values
+#include "CollisionQueryParams.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/OverlapResult.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Character.h"
+#include "Net/UnrealNetwork.h"
+#include "UObject/CoreNet.h"
+
+namespace
+{
+	const FName GrabPointTag(TEXT("GrabPoint"));
+	const FName GripSocketName(TEXT("Grip_A"));
+	constexpr double PoseInterval = 0.05;
+	constexpr float NormalReleaseDistance = 20.0f;
+	constexpr float ForcedReleaseDistance = 50.0f;
+}
+
+bool FMaterialRepState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess)
+{
+	uint8 StateValue = static_cast<uint8>(State);
+	Ar << StateValue << Location << Rotation << SampleTime << StateRevision;
+
+	UObject* LeaderObject = Leader.Get();
+	const bool bLeaderMapped = Map->SerializeObject(Ar, ACharacter::StaticClass(), LeaderObject);
+
+	if (Ar.IsLoading())
+	{
+		State = static_cast<EMaterialState>(StateValue);
+		Leader = Cast<ACharacter>(LeaderObject);
+	}
+
+	bOutSuccess = !Ar.IsError();
+	return bLeaderMapped;
+}
+
 ASOMaterial::ASOMaterial()
 {
- 	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PostPhysics;
 	bReplicates = true;
-	SetReplicateMovement(true);
+	SetReplicateMovement(false);
+	SetNetUpdateFrequency(30.0f);
 
 	MeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MeshComponent"));
 	SetRootComponent(MeshComponent);
 	MeshComponent->SetCollisionProfileName(TEXT("PhysicsActor"));
-
 }
 
 void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(ThisClass, State);
-	DOREPLIFETIME(ThisClass, Leader);
+	DOREPLIFETIME(ThisClass, RepState);
 	DOREPLIFETIME(ThisClass, Assistant);
+}
+
+void ASOMaterial::BeginPlay()
+{
+	Super::BeginPlay();
+	SetReplicateMovement(false);
+
+	if (HasAuthority())
+	{
+		MeshComponent->SetNotifyRigidBodyCollision(true);
+		MeshComponent->OnComponentHit.AddDynamic(this, &ThisClass::OnMaterialHit);
+	}
+	else
+	{
+		MeshComponent->SetSimulatePhysics(false);
+	}
+
+	ApplyCollision(GetState());
+
+	if (HasAuthority())
+	{
+		MeshComponent->SetSimulatePhysics(GetState() == EMaterialState::Free);
+		PublishPose(true);
+	}
+	else if (bHasClientSample && GetState() != EMaterialState::Carried)
+	{
+		SetMaterialPose(ClientBlendTo);
+	}
 }
 
 void ASOMaterial::SetState(EMaterialState NewState, ACharacter* NewLeader)
 {
-	if (!HasAuthority())
+	if (!HasAuthority() || NewState == EMaterialState::PendingRelease)
 	{
 		return;
 	}
 
-	bool bNeedsLeader = (NewState == EMaterialState::Carried || NewState == EMaterialState::Supported );
+	const bool bNeedsLeader = NewState == EMaterialState::Carried ||
+		NewState == EMaterialState::Supported;
 
 	if (bNeedsLeader && !IsValid(NewLeader))
 	{
 		return;
 	}
 
-	State = NewState;
-	Leader = bNeedsLeader ? NewLeader : nullptr;
+	NewLeader = bNeedsLeader ? NewLeader : nullptr;
 
-	if (NewState != EMaterialState::Carried)
+	if (GetState() == NewState && GetLeader() == NewLeader)
 	{
-		Assistant = nullptr;
+		return;
 	}
 
-	ApplyState();
-}
-
-void ASOMaterial::BeginPlay()
-{
-	Super::BeginPlay();
-	ApplyState();
-}
-
-void ASOMaterial::OnRep_State()
-{
-	LogDropDiag(TEXT("OnRep_State"));
-	ApplyState();
-}
-
-void ASOMaterial::OnRep_Leader()
-{
-	LogDropDiag(TEXT("OnRep_Leader"));
-	ApplyState();
-}
-
-void ASOMaterial::ApplyState()
-{
-	LogDropDiag(TEXT("ApplyState.Begin"));
-
-	if (State == EMaterialState::Carried)
+	if (NewState == EMaterialState::Free)
 	{
-		USceneComponent* GrabPoint = FindGrabPoint(Leader);
-
-		if (!GrabPoint)
+		if (GetState() == EMaterialState::Carried)
 		{
+			TryRelease(GetLeader(), false);
 			return;
 		}
 
-		MeshComponent->SetSimulatePhysics(false);
-		MeshComponent->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-		AttachToComponent(GrabPoint, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-
-		if (MeshComponent->GetAttachParent() == GrabPoint)
+		const FTransform Desired = GetActorTransform();
+		FTransform ReleasePose;
+		if (FindReleasePose(Desired, true, ReleasePose))
 		{
-			bDropDiagArmed = true;
-			LogDropDiag(TEXT("Carried.Applied"));
+			ReleaseFromPose(ReleasePose);
+		}
+		else
+		{
+			EnterPendingRelease(Desired);
 		}
 		return;
 	}
 
-	if (State == EMaterialState::Free)
-	{
-		LogDropDiag(TEXT("Free.BeforeDetach"));
-	}
-
-	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-	LogDropDiag(TEXT("ApplyState.AfterDetach"));
-
-	MeshComponent->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
-	MeshComponent->SetSimulatePhysics(State == EMaterialState::Free);
-	LogDropDiag(TEXT("ApplyState.End"));
-
-}
-
-USceneComponent* ASOMaterial::FindGrabPoint(ACharacter* Character) const
-{
-	if (!IsValid(Character))
-	{
-		return nullptr;
-	}
-
-	return Character->FindComponentByTag<USceneComponent>(TEXT("GrabPoint"));
-}
-
-void ASOMaterial::LogDropDiag(const TCHAR* Event, const FString& Detail) const
-{
-	if (!bDropDiagArmed)
+	FTransform CarryPose;
+	if (NewState == EMaterialState::Carried && !GetCarryTransform(NewLeader, CarryPose))
 	{
 		return;
 	}
 
-	UE_LOG(
-		LogTemp,
-		Log,
-		TEXT("[DropDiag] %s %s %s frame=%llu state=%d attached=%d sim=%d pos=%s %s"),
-		GetNetMode() == NM_Client ? TEXT("Client") : TEXT("Server"),
-		*GetName(),
-		Event,
-		static_cast<unsigned long long>(GFrameCounter),
-		static_cast<int32>(State),
-		MeshComponent->GetAttachParent() != nullptr,
-		MeshComponent->IsSimulatingPhysics(),
-		*MeshComponent->GetComponentLocation().ToCompactString(),
-		*Detail);
-}
+	MeshComponent->SetSimulatePhysics(false);
+	bWatchPawnContact = false;
+	LastPawnContact.Reset();
+	LastClearCarryPose.Reset();
 
-void ASOMaterial::OnRep_ReplicatedMovement()
-{
-	if (bDropDiagArmed)
+	RepState.State = NewState;
+	RepState.Leader = NewLeader;
+	++RepState.StateRevision;
+
+	if (NewState == EMaterialState::Carried)
 	{
-		const FRepMovement& Movement = GetReplicatedMovement();
-
-		LogDropDiag(
-			TEXT("MoveRep.BeforeSuper"),
-			FString::Printf(
-				TEXT("repPhysics=%d target=%s"),
-				static_cast<int32>(Movement.bRepPhysics),
-				*Movement.Location.ToCompactString()));
+		ApplyCollision(NewState);
+		SetMaterialPose(CarryPose);
+		bool bNonPawnBlocker;
+		if (!HasReleaseBlocker(CarryPose, bNonPawnBlocker))
+		{
+			LastClearCarryPose = CarryPose;
+		}
+	}
+	else
+	{
+		Assistant = nullptr;
+		ApplyCollision(NewState);
 	}
 
-	Super::OnRep_ReplicatedMovement();
-	LogDropDiag(TEXT("MoveRep.AfterSuper"));
+	PublishPose(true);
 }
 
-void ASOMaterial::OnRep_AttachmentReplication()
+void ASOMaterial::ApplyCollision(EMaterialState State)
 {
-	LogDropDiag(TEXT("AttachRep.BeforeSuper"));
-	Super::OnRep_AttachmentReplication();
-	LogDropDiag(TEXT("AttachRep.AfterSuper"));
+	const bool bCarried = State == EMaterialState::Carried;
+	const bool bPending = State == EMaterialState::PendingRelease;
+	const bool bUsePhysicsCollision = HasAuthority() && !bPending;
+
+	MeshComponent->SetCollisionEnabled(bUsePhysicsCollision
+		? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::QueryOnly);
+	MeshComponent->SetCollisionResponseToChannel(ECC_Pawn,
+		bCarried || bPending ? ECR_Ignore : ECR_Block);
 }
 
+bool ASOMaterial::GetCarryTransform(ACharacter* Character, FTransform& OutTransform) const
+{
+	const USceneComponent* GrabPoint = IsValid(Character)
+		? Character->FindComponentByTag<USceneComponent>(GrabPointTag) : nullptr;
+	if (!GrabPoint || !MeshComponent->DoesSocketExist(GripSocketName))
+	{
+		return false;
+	}
+
+	const FTransform Grip = MeshComponent->GetSocketTransform(GripSocketName, RTS_Component);
+	const FQuat Rotation = GrabPoint->GetComponentQuat() * Grip.GetRotation().Inverse();
+	const FVector Offset = Rotation.RotateVector(Grip.GetLocation() * GetActorScale3D());
+	OutTransform = FTransform(Rotation, GrabPoint->GetComponentLocation() - Offset, GetActorScale3D());
+	return true;
+}
+
+void ASOMaterial::SetMaterialPose(const FTransform& Transform)
+{
+	SetActorLocationAndRotation(Transform.GetLocation(), Transform.GetRotation(),
+		false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+bool ASOMaterial::HasReleaseBlocker(const FTransform& Transform, bool& bNonPawnBlocker) const
+{
+	bNonPawnBlocker = false;
+	TArray<FOverlapResult> Overlaps;
+	const FComponentQueryParams Params(SCENE_QUERY_STAT(MaterialReleaseOverlap), this);
+	GetWorld()->ComponentOverlapMulti(Overlaps, MeshComponent, Transform.GetLocation(),
+		Transform.GetRotation(), Params, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects));
+
+	bool bBlocked = false;
+	for (const FOverlapResult& Result : Overlaps)
+	{
+		const UPrimitiveComponent* Other = Result.GetComponent();
+		if (!IsValid(Other))
+		{
+			continue;
+		}
+
+		const ECollisionChannel Channel = Other->GetCollisionObjectType();
+		const ECollisionResponse MaterialResponse = Channel == ECC_Pawn
+			? ECR_Block : MeshComponent->GetCollisionResponseToChannel(Channel);
+
+		if (MaterialResponse == ECR_Block &&
+			Other->GetCollisionResponseToChannel(MeshComponent->GetCollisionObjectType()) == ECR_Block)
+		{
+			bBlocked = true;
+			bNonPawnBlocker |= Channel != ECC_Pawn;
+		}
+	}
+	return bBlocked;
+}
+
+bool ASOMaterial::IsReleasePathClear(const FTransform& From, const FVector& To) const
+{
+	TArray<FHitResult> Hits;
+	FComponentQueryParams Params(SCENE_QUERY_STAT(MaterialReleasePath), this);
+	Params.bFindInitialOverlaps = true;
+
+	// Ignore pawns in the path query itself so a pawn cannot hide a wall hit.
+	for (TActorIterator<APawn> It(GetWorld()); It; ++It)
+	{
+		Params.AddIgnoredActor(*It);
+	}
+
+	return !GetWorld()->ComponentSweepMulti(Hits, MeshComponent, From.GetLocation(), To,
+		From.GetRotation(), Params);
+}
+
+bool ASOMaterial::FindReleasePose(
+	const FTransform& Desired, bool bForced, FTransform& OutTransform) const
+{
+	bool bNonPawnBlocker;
+	if (!HasReleaseBlocker(Desired, bNonPawnBlocker))
+	{
+		OutTransform = Desired;
+		return true;
+	}
+
+	const float MaxDistance = bForced ? ForcedReleaseDistance : NormalReleaseDistance;
+	if (!bNonPawnBlocker)
+	{
+		// The only initial blockers are pawns. Never move the board through geometry.
+		for (float Offset = 5.0f; Offset <= MaxDistance; Offset += 5.0f)
+		{
+			FTransform Candidate = Desired;
+			Candidate.AddToTranslation(FVector(0.0, 0.0, Offset));
+			bool bCandidateNonPawnBlocker;
+			if (!HasReleaseBlocker(Candidate, bCandidateNonPawnBlocker) &&
+				IsReleasePathClear(Candidate, Desired.GetLocation()))
+			{
+				OutTransform = Candidate;
+				return true;
+			}
+		}
+	}
+
+	if (bForced && LastClearCarryPose.IsSet())
+	{
+		const FTransform& Previous = LastClearCarryPose.GetValue();
+		bool bPreviousNonPawnBlocker;
+		if (FVector::DistSquared(Previous.GetLocation(), Desired.GetLocation()) <= FMath::Square(MaxDistance) &&
+			!HasReleaseBlocker(Previous, bPreviousNonPawnBlocker))
+		{
+			// Recover on the last verified side instead of guessing a direction through a wall.
+			OutTransform = Previous;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool ASOMaterial::TryRelease(ACharacter* Requester, bool bForced)
+{
+	if (!HasAuthority() || GetState() != EMaterialState::Carried || GetLeader() != Requester)
+	{
+		return false;
+	}
+
+	FTransform Desired = GetActorTransform();
+	GetCarryTransform(Requester, Desired);
+	FTransform ReleasePose;
+	if (FindReleasePose(Desired, bForced, ReleasePose))
+	{
+		ReleaseFromPose(ReleasePose);
+		return true;
+	}
+
+	if (bForced)
+	{
+		EnterPendingRelease(Desired);
+		return true;
+	}
+
+	return false;
+}
+
+void ASOMaterial::EnterPendingRelease(const FTransform& Desired)
+{
+	MeshComponent->SetSimulatePhysics(false);
+	RepState.State = EMaterialState::PendingRelease;
+	RepState.Leader = nullptr;
+	Assistant = nullptr;
+	++RepState.StateRevision;
+
+	SetMaterialPose(Desired);
+	ApplyCollision(GetState());
+	PublishPose(true);
+}
+
+void ASOMaterial::ReleaseFromPose(const FTransform& Transform)
+{
+	MeshComponent->SetSimulatePhysics(false);
+	SetMaterialPose(Transform);
+
+	RepState.State = EMaterialState::Free;
+	RepState.Leader = nullptr;
+	Assistant = nullptr;
+	++RepState.StateRevision;
+
+	ApplyCollision(GetState());
+	LastClearCarryPose.Reset();
+	LastPawnContact.Reset();
+	bWatchPawnContact = false;
+
+	MeshComponent->SetSimulatePhysics(true);
+	MeshComponent->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	MeshComponent->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+	MeshComponent->WakeAllRigidBodies();
+	bWasAwake = MeshComponent->IsAnyRigidBodyAwake();
+	PublishPose(true);
+}
+
+void ASOMaterial::PublishPose(bool bForceUpdate)
+{
+	RepState.Location = GetActorLocation();
+	RepState.Rotation = GetActorQuat();
+	RepState.SampleTime = GetWorld()->GetTimeSeconds();
+
+	if (bForceUpdate)
+	{
+		ForceNetUpdate();
+	}
+}
+
+void ASOMaterial::OnRep_Material()
+{
+	const FTransform NewPose(RepState.Rotation, RepState.Location, GetActorScale3D());
+	const bool bNewState = !bHasClientSample || LastClientRevision != RepState.StateRevision;
+
+	if (bNewState)
+	{
+		MeshComponent->SetSimulatePhysics(false);
+		ApplyCollision(GetState());
+	}
+
+	ClientBlendFrom = bNewState ? NewPose : GetActorTransform();
+	ClientBlendTo = NewPose;
+	ClientBlendElapsed = 0.0f;
+	ClientBlendDuration = bNewState ? 0.0f :
+		static_cast<float>(FMath::Clamp(RepState.SampleTime - LastClientSampleTime, 0.02, 0.15));
+
+	bHasClientSample = true;
+	LastClientRevision = RepState.StateRevision;
+	LastClientSampleTime = RepState.SampleTime;
+
+	if (bNewState)
+	{
+		UpdateClientPose(0.0f);
+	}
+}
+
+void ASOMaterial::UpdateClientPose(float DeltaSeconds)
+{
+	if (!bHasClientSample)
+	{
+		return;
+	}
+
+	if (GetState() == EMaterialState::Carried)
+	{
+		FTransform CarryPose;
+		SetMaterialPose(GetCarryTransform(GetLeader(), CarryPose) ? CarryPose : ClientBlendTo);
+		return;
+	}
+
+	ClientBlendElapsed += DeltaSeconds;
+	const float Alpha = ClientBlendDuration > 0.0f
+		? FMath::Clamp(ClientBlendElapsed / ClientBlendDuration, 0.0f, 1.0f) : 1.0f;
+	const FQuat Rotation = FQuat::Slerp(ClientBlendFrom.GetRotation(), ClientBlendTo.GetRotation(), Alpha);
+	const FVector Location = FMath::Lerp(ClientBlendFrom.GetLocation(), ClientBlendTo.GetLocation(), Alpha);
+	SetMaterialPose(FTransform(Rotation, Location, GetActorScale3D()));
+}
+
+void ASOMaterial::OnMaterialHit(
+	UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
+	FVector NormalImpulse, const FHitResult& Hit)
+{
+	if (GetState() == EMaterialState::Free)
+	{
+		if (UCapsuleComponent* Capsule = Cast<UCapsuleComponent>(OtherComponent))
+		{
+			LastPawnContact = Capsule;
+			bWatchPawnContact = true;
+		}
+	}
+}
+
+void ASOMaterial::CheckSleepingPawnSupport()
+{
+	if (!bWatchPawnContact)
+	{
+		return;
+	}
+
+	TArray<FHitResult> Hits;
+	FComponentQueryParams Params(SCENE_QUERY_STAT(MaterialPawnSupport), this);
+	Params.bFindInitialOverlaps = true;
+	const FVector Location = GetActorLocation();
+	GetWorld()->ComponentSweepMulti(Hits, MeshComponent, Location + FVector(0.0, 0.0, 2.0),
+		Location - FVector(0.0, 0.0, 4.0), GetActorQuat(), Params);
+
+	const UCapsuleComponent* Capsule = LastPawnContact.Get();
+	for (const FHitResult& Hit : Hits)
+	{
+		if (Capsule && Hit.GetComponent() == Capsule)
+		{
+			return;
+		}
+	}
+
+	LastPawnContact.Reset();
+	bWatchPawnContact = false;
+	MeshComponent->WakeAllRigidBodies();
+}
+
+void ASOMaterial::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (!HasAuthority())
+	{
+		UpdateClientPose(DeltaSeconds);
+		return;
+	}
+
+	if (GetState() == EMaterialState::Carried)
+	{
+		FTransform CarryPose;
+		if (GetCarryTransform(GetLeader(), CarryPose))
+		{
+			SetMaterialPose(CarryPose);
+		}
+	}
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < NextServerUpdate)
+	{
+		return;
+	}
+	NextServerUpdate = Now + PoseInterval;
+
+	if (GetState() == EMaterialState::Carried)
+	{
+		const FTransform CarryPose = GetActorTransform();
+		bool bNonPawnBlocker;
+		if (!HasReleaseBlocker(CarryPose, bNonPawnBlocker))
+		{
+			LastClearCarryPose = CarryPose;
+		}
+	}
+	else if (GetState() == EMaterialState::PendingRelease)
+	{
+		FTransform ReleasePose;
+		if (FindReleasePose(GetActorTransform(), true, ReleasePose))
+		{
+			ReleaseFromPose(ReleasePose);
+		}
+	}
+	else if (GetState() == EMaterialState::Free)
+	{
+		if (!MeshComponent->IsAnyRigidBodyAwake())
+		{
+			CheckSleepingPawnSupport();
+		}
+
+		const bool bAwake = MeshComponent->IsAnyRigidBodyAwake();
+		if (bAwake || bAwake != bWasAwake ||
+			!RepState.Location.Equals(GetActorLocation(), 0.1) ||
+			!RepState.Rotation.Equals(GetActorQuat(), 0.001))
+		{
+			PublishPose(bAwake != bWasAwake);
+		}
+		bWasAwake = bAwake;
+	}
+	else if (!RepState.Location.Equals(GetActorLocation(), 0.1) ||
+		!RepState.Rotation.Equals(GetActorQuat(), 0.001))
+	{
+		PublishPose(false);
+	}
+}

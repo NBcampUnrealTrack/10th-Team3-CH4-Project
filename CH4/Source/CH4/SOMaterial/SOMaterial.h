@@ -1,13 +1,15 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
 #pragma once
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "SOMaterial.generated.h"
 
-class UStaticMeshComponent;
 class ACharacter;
+class UCapsuleComponent;
+class UPackageMap;
+class UPrimitiveComponent;
+class UStaticMeshComponent;
+struct FHitResult;
 
 UENUM(BlueprintType)
 enum class EMaterialState : uint8
@@ -16,17 +18,48 @@ enum class EMaterialState : uint8
 	Carried,
 	Supported,
 	Joined,
-	Cantilever
+	Cantilever,
+	PendingRelease
 };
 
+USTRUCT()
+struct FMaterialRepState
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	EMaterialState State = EMaterialState::Free;
+
+	UPROPERTY()
+	TObjectPtr<ACharacter> Leader = nullptr;
+
+	UPROPERTY()
+	FVector Location = FVector::ZeroVector;
+
+	UPROPERTY()
+	FQuat Rotation = FQuat::Identity;
+
+	UPROPERTY()
+	double SampleTime = 0.0;
+
+	UPROPERTY()
+	uint32 StateRevision = 0;
+
+	bool NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess);
+};
+
+template<>
+struct TStructOpsTypeTraits<FMaterialRepState> : TStructOpsTypeTraitsBase2<FMaterialRepState>
+{
+	enum { WithNetSerializer = true };
+};
 
 UCLASS()
 class CH4_API ASOMaterial : public AActor
 {
 	GENERATED_BODY()
-	
-public:	
-	// Sets default values for this actor's properties
+
+public:
 	ASOMaterial();
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -35,46 +68,60 @@ public:
 	void SetState(EMaterialState NewState, ACharacter* NewLeader);
 
 	UFUNCTION(BlueprintPure, Category = "Material")
-	EMaterialState GetState() const { return State; }
+	EMaterialState GetState() const { return RepState.State; }
 
 	UFUNCTION(BlueprintPure, Category = "Material")
-	ACharacter* GetLeader() const { return Leader; }
+	ACharacter* GetLeader() const { return RepState.Leader.Get(); }
 
 	UFUNCTION(BlueprintPure, Category = "Material")
 	ACharacter* GetAssistant() const { return Assistant; }
 
+	bool TryRelease(ACharacter* Requester, bool bForced);
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Material")
 	TObjectPtr<UStaticMeshComponent> MeshComponent;
 
-	UPROPERTY(ReplicatedUsing = OnRep_State)
-	EMaterialState State;
-
-	UPROPERTY(ReplicatedUsing = OnRep_Leader)
-	ACharacter* Leader;
+	UPROPERTY(ReplicatedUsing = OnRep_Material)
+	FMaterialRepState RepState;
 
 	UPROPERTY(Replicated)
-	ACharacter* Assistant;
+	TObjectPtr<ACharacter> Assistant;
 
 	UFUNCTION()
-	void OnRep_State();
+	void OnRep_Material();
 
 	UFUNCTION()
-	void OnRep_Leader();
+	void OnMaterialHit(UPrimitiveComponent* HitComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit);
 
-	void ApplyState();
+	void ApplyCollision(EMaterialState State);
+	void PublishPose(bool bForceUpdate);
+	bool GetCarryTransform(ACharacter* Character, FTransform& OutTransform) const;
+	void SetMaterialPose(const FTransform& Transform);
+	bool HasReleaseBlocker(const FTransform& Transform, bool& bNonPawnBlocker) const;
+	bool IsReleasePathClear(const FTransform& From, const FVector& To) const;
+	bool FindReleasePose(const FTransform& Desired, bool bForced, FTransform& OutTransform) const;
+	void ReleaseFromPose(const FTransform& Transform);
+	void EnterPendingRelease(const FTransform& Desired);
+	void CheckSleepingPawnSupport();
+	void UpdateClientPose(float DeltaSeconds);
 
-	USceneComponent* FindGrabPoint(ACharacter* Character) const;
+	TOptional<FTransform> LastClearCarryPose;
+	TWeakObjectPtr<UCapsuleComponent> LastPawnContact;
+	bool bWatchPawnContact = false;
+	bool bWasAwake = false;
+	double NextServerUpdate = 0.0;
 
-private:
-	bool bDropDiagArmed = false;
-	void LogDropDiag(const TCHAR* Event, const FString& Detail = FString()) const;
-
-protected:
-	virtual void OnRep_ReplicatedMovement() override;
-	virtual void OnRep_AttachmentReplication() override;
-
+	FTransform ClientBlendFrom = FTransform::Identity;
+	FTransform ClientBlendTo = FTransform::Identity;
+	double LastClientSampleTime = 0.0;
+	uint32 LastClientRevision = 0;
+	float ClientBlendDuration = 0.0f;
+	float ClientBlendElapsed = 0.0f;
+	bool bHasClientSample = false;
 };
