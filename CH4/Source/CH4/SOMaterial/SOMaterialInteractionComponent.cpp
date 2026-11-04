@@ -6,6 +6,7 @@
 #include "GameFramework/Character.h"
 #include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
+#include "TimerManager.h"
 
 // Sets default values for this component's properties
 USOMaterialInteractionComponent::USOMaterialInteractionComponent()
@@ -20,6 +21,7 @@ void USOMaterialInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(ThisClass, CarriedMaterial, COND_OwnerOnly);
+	DOREPLIFETIME(ThisClass, SupportedMaterial);
 }
 
 void USOMaterialInteractionComponent::RequestGrab()
@@ -28,6 +30,12 @@ void USOMaterialInteractionComponent::RequestGrab()
 
 	if (!Me || CarriedMaterial)
 	{
+		return;
+	}
+
+	if (SupportedMaterial)
+	{
+		Server_Grab(SupportedMaterial);
 		return;
 	}
 
@@ -75,6 +83,18 @@ void USOMaterialInteractionComponent::ForceRelease()
 	ReleaseCarried(true);
 }
 
+void USOMaterialInteractionComponent::RequestToggleSupport()
+{
+	if (SupportedMaterial)
+	{
+		Server_EndSupport();
+	}
+	else if (CarriedMaterial)
+	{
+		Server_BeginSupport();
+	}
+}
+
 void USOMaterialInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (GetOwner() && GetOwner()->HasAuthority() &&
@@ -110,6 +130,11 @@ void USOMaterialInteractionComponent::TryGrab(ASOMaterial* Material)
 		return;
 	}
 
+	if (SupportedMaterial && SupportedMaterial != Material)
+	{
+		return;
+	}
+
 	float Distance = FVector::Dist(Me->GetActorLocation(), Material->GetActorLocation());
 
 	if (Distance > MaxGrabDistance)
@@ -134,6 +159,13 @@ void USOMaterialInteractionComponent::TryGrab(ASOMaterial* Material)
 	}
 
 	CarriedMaterial = Material;
+
+	if (SupportedMaterial == Material)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(SupportCheckTimer);
+		SupportedMaterial = nullptr;
+		NotifySupportChanged();
+	}
 }
 
 void USOMaterialInteractionComponent::ReleaseCarried(bool bForced)
@@ -153,7 +185,95 @@ void USOMaterialInteractionComponent::ReleaseCarried(bool bForced)
 	}
 }
 
+void USOMaterialInteractionComponent::Server_BeginSupport_Implementation()
+{
+	BeginSupport();
+}
+
+void USOMaterialInteractionComponent::Server_EndSupport_Implementation()
+{
+	EndSupport();
+}
+
 ACharacter* USOMaterialInteractionComponent::GetOwnerCharacter() const
 {
 	return Cast<ACharacter>(GetOwner());
+}
+
+void USOMaterialInteractionComponent::BeginSupport()
+{
+	ACharacter* Me = GetOwnerCharacter();
+
+	if (!GetOwner()->HasAuthority() || !Me || SupportedMaterial)
+	{
+		return;
+	}
+
+	ASOMaterial* Material = CarriedMaterial.Get();
+
+	if (!IsValid(Material) || !Material->BeginSupport(Me))
+	{
+		return;
+	}
+
+	CarriedMaterial = nullptr;
+	SupportedMaterial = Material;
+	SupportStartLocation = Me->GetActorLocation();
+
+	GetWorld()->GetTimerManager().SetTimer(
+		SupportCheckTimer,
+		this,
+		&ThisClass::CheckSupportMove,
+		SupportCheckInterval,
+		true
+	);
+
+	NotifySupportChanged();
+}
+
+void USOMaterialInteractionComponent::EndSupport()
+{
+	if (!GetWorld() || !GetOwner()->HasAuthority() || !SupportedMaterial)
+	{
+		return;
+	}
+
+	GetWorld()->GetTimerManager().ClearTimer(SupportCheckTimer);
+
+	ASOMaterial* Material = SupportedMaterial.Get();
+
+	if (IsValid(Material))
+	{
+		Material->EndSupport(GetOwnerCharacter());
+	}
+
+	SupportedMaterial = nullptr;
+	NotifySupportChanged();
+}
+
+void USOMaterialInteractionComponent::CheckSupportMove()
+{
+	ACharacter* Me = GetOwnerCharacter();
+	ASOMaterial* Material = SupportedMaterial.Get();
+
+	if (!Me || !IsValid(Material) || Material->GetState() != EMaterialState::Supported || Material->GetLeader() != Me)
+	{
+		EndSupport();
+		return;
+	}
+
+	if (FVector::DistSquared(Me->GetActorLocation(), SupportStartLocation) > FMath::Square(MaxSupportMoveDistance))
+	{
+		EndSupport();
+	}
+}
+
+void USOMaterialInteractionComponent::NotifySupportChanged()
+{
+	OnSupportChanged.Broadcast(SupportedMaterial != nullptr);
+}
+
+void USOMaterialInteractionComponent::OnRep_SupportedMaterial()
+{
+	NotifySupportChanged();
 }

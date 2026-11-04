@@ -312,6 +312,28 @@ bool ASOMaterial::TryRelease(ACharacter* Requester, bool bForced)
 	return false;
 }
 
+bool ASOMaterial::BeginSupport(ACharacter* Requester)
+{
+	if (!HasAuthority() || GetState() != EMaterialState::Carried || GetLeader() != Requester)
+	{
+		return false;
+	}
+
+	SetState(EMaterialState::Supported, Requester);
+	return GetState() == EMaterialState::Supported;
+}
+
+bool ASOMaterial::EndSupport(ACharacter* Requester)
+{
+	if (!HasAuthority() || GetState() != EMaterialState::Supported || GetLeader() != Requester)
+	{
+		return false;
+	}
+
+	SetState(EMaterialState::Free, nullptr);
+	return true;
+}
+
 void ASOMaterial::EnterPendingRelease(const FTransform& Desired)
 {
 	MeshComponent->SetSimulatePhysics(false);

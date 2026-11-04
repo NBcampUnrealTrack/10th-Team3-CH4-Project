@@ -77,6 +77,8 @@ public:
 	ACharacter* GetAssistant() const { return Assistant; }
 
 	bool TryRelease(ACharacter* Requester, bool bForced);
+	bool BeginSupport(ACharacter* Requester);
+	bool EndSupport(ACharacter* Requester);
 
 protected:
 	virtual void BeginPlay() override;
