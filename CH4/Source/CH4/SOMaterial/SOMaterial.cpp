@@ -17,6 +17,8 @@ namespace
 	constexpr double PoseInterval = 0.05;
 	constexpr float NormalReleaseDistance = 20.0f;
 	constexpr float ForcedReleaseDistance = 50.0f;
+	const FName EndSocketNames[] = { TEXT("End_0"), TEXT("End_1") };
+	const FName NoJointTag(TEXT("NoJoint"));
 }
 
 bool FMaterialRepState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess)
@@ -55,6 +57,7 @@ void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ThisClass, RepState);
 	DOREPLIFETIME(ThisClass, Assistant);
+	DOREPLIFETIME(ThisClass, Joints);
 }
 
 void ASOMaterial::BeginPlay()
@@ -88,6 +91,11 @@ void ASOMaterial::BeginPlay()
 void ASOMaterial::SetState(EMaterialState NewState, ACharacter* NewLeader)
 {
 	if (!HasAuthority() || NewState == EMaterialState::PendingRelease)
+	{
+		return;
+	}
+
+	if (NewState == EMaterialState::Carried && Joints.Num() > 0)
 	{
 		return;
 	}
@@ -330,7 +338,115 @@ bool ASOMaterial::EndSupport(ACharacter* Requester)
 		return false;
 	}
 
-	SetState(EMaterialState::Free, nullptr);
+	const int32 JointCount = Joints.Num();
+
+	if (JointCount >= 2)
+	{
+		SetState(EMaterialState::Joined, nullptr);
+	}
+	else if (JointCount == 1)
+	{
+		SetState(EMaterialState::Cantilever, nullptr);
+	}
+	else
+	{
+		SetState(EMaterialState::Free, nullptr);
+	}
+
+	return true;
+}
+
+bool ASOMaterial::GetEndLocation(int32 EndIndex, FVector& OutLocation) const
+{
+	if (EndIndex < 0 || EndIndex > 1 || !MeshComponent->DoesSocketExist(EndSocketNames[EndIndex]))
+	{
+		return false;
+	}
+
+	OutLocation = MeshComponent->GetSocketLocation(EndSocketNames[EndIndex]);
+	return true;
+}
+
+bool ASOMaterial::FindJointSurface(int32 EndIndex, UPrimitiveComponent*& OutSurface) const
+{
+	OutSurface = nullptr;
+
+	FVector EndLocation;
+	
+	if (!GetEndLocation(EndIndex, EndLocation))
+	{
+		return false;
+	}
+
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(MaterialJointSurface), false, this);
+
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(Overlaps, EndLocation, FQuat::Identity, ObjectParams, FCollisionShape::MakeSphere(JointSurfaceRadius), Params);
+
+	for (const FOverlapResult& Result : Overlaps)
+	{
+		UPrimitiveComponent* Other = Result.GetComponent();
+		AActor* OtherActor = Result.GetActor();
+
+		if (!IsValid(Other) || !IsValid(OtherActor))
+		{
+			continue;
+		}
+
+		if (OtherActor->IsA<ASOMaterial>() || Other->IsSimulatingPhysics())
+		{
+			continue;
+		}
+
+		if (OtherActor->ActorHasTag(NoJointTag) || Other->ComponentHasTag(NoJointTag))
+		{
+			continue;
+		}
+
+		if (Other->GetCollisionResponseToChannel(MeshComponent->GetCollisionObjectType()) != ECR_Block)
+		{
+			continue;
+		}
+
+		OutSurface = Other;
+		return true;
+	}
+	return false;
+}
+
+bool ASOMaterial::HasJoinAtEnd(int32 EndIndex) const
+{
+	for (const FSOJointRecord& Joint : Joints)
+	{
+		if (Joint.EndIndex == EndIndex)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ASOMaterial::AddJoint(int32 EndIndex, FName ItemID, float MaxDurability, bool bUnbreakable, UPrimitiveComponent* Surface)
+{
+	if (!HasAuthority() || GetState() != EMaterialState::Supported || HasJoinAtEnd(EndIndex) || !IsValid(Surface))
+	{
+		return false;
+	}
+
+	FSOJointRecord Record;
+	Record.EndIndex = EndIndex;
+	Record.ItemID = ItemID;
+	Record.MaxDurability = MaxDurability;
+	Record.Durability = MaxDurability;
+	Record.bUnbreakable = bUnbreakable;
+	Record.AttachedTo = Surface;
+
+	Joints.Add(Record);
+	NotifyJointsChanged();
 	return true;
 }
 
@@ -380,6 +496,16 @@ void ASOMaterial::PublishPose(bool bForceUpdate)
 	{
 		ForceNetUpdate();
 	}
+}
+
+void ASOMaterial::OnRep_Joints()
+{
+	NotifyJointsChanged();
+}
+
+void ASOMaterial::NotifyJointsChanged()
+{
+	OnJointsChanged.Broadcast();
 }
 
 void ASOMaterial::OnRep_Material()

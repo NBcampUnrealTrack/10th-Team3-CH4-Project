@@ -72,4 +72,22 @@ struct FSOItemData : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Item")
 	TSubclassOf<ASOPickupItem> PickupClass;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint")
+	bool bIsJointItem = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint", meta = (EditCondition = "bIsJointItem", ClampMin = "0.1"))
+	float JoinHoldTime = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint", meta = (EditCondition = "bIsJointItem", ClampMin = "1"))
+	int32 JoinCost = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint", meta = (EditCondition = "bIsJointItem"))
+	bool bConsumeRemaining = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint", meta = (EditCondition = "bIsJointItem", ClampMin = "1"))
+	float JoinMaxDurability = 60.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint", meta = (EditCondition = "bIsJointItem"))
+	bool bUnbreakable = false;
 };

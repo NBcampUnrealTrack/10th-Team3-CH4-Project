@@ -7,6 +7,10 @@
 #include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
 #include "TimerManager.h"
+#include "../SOInventory/SOInventoryComponent.h"
+#include "../SOInventory/SOBackpack.h"
+#include "GameFramwork/PlayerState.h"
+#include "GameFramwork/GameStateBase.h"
 
 // Sets default values for this component's properties
 USOMaterialInteractionComponent::USOMaterialInteractionComponent()
@@ -21,6 +25,7 @@ void USOMaterialInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(ThisClass, CarriedMaterial, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, JoinProgress, COND_OwnerOnly);
 	DOREPLIFETIME(ThisClass, SupportedMaterial);
 }
 
@@ -93,6 +98,70 @@ void USOMaterialInteractionComponent::RequestToggleSupport()
 	{
 		Server_BeginSupport();
 	}
+}
+
+void USOMaterialInteractionComponent::RequestBeginJoin(USOInventoryComponent* Inventory, int32 SlotIndex)
+{
+	if (CarriedMaterial || bLocalJoinRequested || IsJoining())
+	{
+		return;
+	}
+
+	ASOMaterial* Target = FindJoinTarget();
+
+	if (!Target)
+	{
+		OnJoinRejected.Broadcast(EJoinRejectReason::NoTarget);
+		return;
+	}
+
+	bLocalJoinRequested = true;
+	Server_BeginJoin(Target, Inventory, SlotIndex);
+}
+
+void USOMaterialInteractionComponent::RequestBeginJoinAuto()
+{
+	USOInventoryComponent* Inventory = nullptr;
+	int32 SlotIndex = INDEX_NONE;
+
+	if (!FindJointItemSlot(Inventory, SlotIndex))
+	{
+		OnJoinRejected.Broadcast(EJoinRejectReason::InvalidItem);
+		return;
+	}
+
+	RequestBeginJoin(Inventory, SlotIndex);
+}
+
+void USOMaterialInteractionComponent::RequestComplteJoin()
+{
+	if (bLocalJoinRequested || IsJoining())
+	{
+		bLocalJoinRequested = false;
+		Server_CompleteJoin();
+	}
+}
+
+void USOMaterialInteractionComponent::RequestCancelJoin()
+{
+	if (bLocalJoinRequested || IsJoining())
+	{
+		bLocalJoinRequested = false;
+		Server_CancelJoin();
+	}
+}
+
+float USOMaterialInteractionComponent::GetJoinProgress() const
+{
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+
+	if (!IsJoining() || !GameState)
+	{
+		return 0.f;
+	}
+
+	const double Elapsed = GameState->GetServerWolldTimeSeconds() - JoinProgress.StartServerTime;
+	return FMath::Clamp(static_cast<float>(Elapsed / JoinProgress.HoldTime), 0.f, 1.f);
 }
 
 void USOMaterialInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -277,3 +346,229 @@ void USOMaterialInteractionComponent::OnRep_SupportedMaterial()
 {
 	NotifySupportChanged();
 }
+
+void USOMaterialInteractionComponent::Server_BeginJoin_Implementation(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex)
+{
+	BeginJoin(Material, Inventory, SlotIndex);
+}
+
+void USOMaterialInteractionComponent::Server_BeginJoin_Implementation(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex)
+{
+	BeginJoin(Material, Inventory, SlotIndex);
+}
+
+void USOMaterialInteractionComponent::Server_CompleteJoin_Implementation()
+{
+	CompleteJoin();
+}
+
+void USOMaterialInteractionComponent::Server_CancelJoin_Implementation()
+{
+	CancelJoin();
+}
+
+void USOMaterialInteractionComponent::Client_JoinRejected_Implementation(EJoinRejectReason Reason)
+{
+	bLocalJoinRequested = false;
+	OnJoinRejected.Broadcast(Reason);
+}
+
+void USOMaterialInteractionComponent::BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex)
+{
+	ACharacter* Me = GetOwnerCharacter();
+	APlayerState* MyState = GetOwnerPlayerState();
+	USOInventoryComponent* MyInventory = GetOwnerInventory();
+
+	if (!GetOwner() -> HasAuthority() || !Me || !MyState || !MyInventory)
+	{
+		return;
+	}
+
+	if (JoinMaterial.IsValid() || CarriedMaterial)
+	{
+		RejectJoin(EJoinRejectReason::Busy);
+		return;
+	}
+
+	if (!IsValid(Material) || Material->GetState() != EMaterialState::Supported)
+	{
+		RejectJoin(EJoinRejectReason::NotSupported);
+		return;
+	}
+
+	if (!MyInventory->CanAccessInventory(Inventory))
+	{
+		RejectJoin(EJoinRejectReason::InvalidItem);
+		return;
+	}
+
+	const FInventorySlot* Slot = Inventory->GetSlot(SlotIndex);
+	const FSOItemData* ItemData = Slot ? Inventory->FindItemData(Slot->ItemID) : nullptr;
+
+	if (!Slot || Slot ->IsEmpty() || !ItemData || !ItemData->bIsJointItem)
+	{
+		RejectJoin(EJoinRejectReason::InvalidItem);
+		return;
+	}
+
+	if (!Inventory->CanConsumeForJoint(SlotIndex))
+	{
+		RejectJoin(EJoinRejectReason::NotEnough);
+		return;
+	}
+
+	const int32 EndIndex = FindJoinEnd(Material);
+
+	if (EndIndex == INDEX_NONE)
+	{
+		RejectJoin(EJoinRejectReason::NoSurface);
+		return;
+	}
+
+	if (!Inventory->TryLockSlot(SlotIndex, EInventoryLockType::Work, MyState))
+	{
+		RejectJoin(EJoinRejectReason::SlotBusy);
+		return;
+	}
+
+	JoinMaterial = Material;
+	JoinInventory = Inventory;
+	JoinSlotIndex = SlotIndex;
+	JoinEndIndex = EndIndex;
+	JoinStartTime = GetWorld()->GetTimeSeconds();
+
+	const AGameStateBase* GameState = GetWorld()->GetGameState();
+	JoinProgress.HoldTime = ItemData->JoinHoldTime;
+	JoinProgress.StartServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : JoinStartTime;
+
+	NotifyJoinProgressChanged();
+}
+
+void USOMaterialInteractionComponent::CompleteJoin()
+{
+	if (!GetOwner()->HasAuthority() || !JoinInventory.IsValid())
+	{
+		return;
+	}
+
+	ACharacter* Me = GetOwnerCharacter();
+	APlayerState* MyState = GetOwnerPlayerState();
+	ASOMaterial* Material = JoinMaterial.Get();
+	USOInventoryComponent* Inventory = JoinInventory.Get();
+
+	const double Elapsed = GetWorld()->GetTimeSeconds() - JoinStartTime;
+
+	if (Elapsed + JoinTimeTolerance < JoinProgress.HoldTime)
+	{
+		RejectJoin(EJoinRejectReason::TooEarly);
+		ClearJoin();
+		return;
+	}
+
+	const FInventorySlot* Slot = Inventory->GetSlot(JoinSlotIndex);
+	const bool bSlotOk = Slot && Slot->LockType == EInventoryLockType::Work && Slot->LockOwner == MyState;
+
+	if (!Me || !IsValid(Material) || Material->GetState() != EMaterialState::Supported || !bSlotOk)
+	{
+		RejectJoin(EJoinRejectReason::Interrupted);
+		ClearJoin();
+		return;
+	}
+
+	const FName ItemID = Slot->ItemID;
+	const FSOItemData* ItemData = Inventory->FindItemData(ItemID);
+
+	if (!ItemData || !Inventory->ConsumeForJoint(JoinSlotIndex))
+	{
+		RejectJoin(EJoinRejectReason::NotEnough);
+		ClearJoin();
+		return;
+	}
+
+	Material->AddJoint(JoinEndIndex, ItemID, ItemData->JoinMaxDurability, ItemData->bUnbreakable, Surface);
+	ClearJoin();
+}
+
+void USOMaterialInteractionComponent::CancelJoin()
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !JoinInventory.IsValid())
+	{
+		return;
+	}
+
+	ClearJoin();
+}
+
+void USOMaterialInteractionComponent::ClearJoin()
+{
+	if (USOInventoryComponent* Inventory = JoinInventory.Get())
+	{
+		Inventory->UnlockSlot(JoinSlotIndex, GetOwnerPlayerState());
+	}
+
+	JoinMaterial.Reset();
+	JoinInventory.Reset();
+	JoinSlotIndex = INDEX_NONE;
+	JoinEndIndex = INDEX_NONE;
+	JoinStartTime = 0.0;
+	JoinProgress = FSOJoinProgress();
+
+	NotifyJoinProgressChanged();
+}
+
+void USOMaterialInteractionComponent::RejectJoin(EJoinRejectReason Reason)
+{
+	Client_JoinRejected(Reason);
+}
+
+void USOMaterialInteractionComponent::NotifyJoinProgressChanged()
+{
+	OnJoinProgressChanged.Broadcast();
+}
+
+ASOMaterial* USOMaterialInteractionComponent::FindJoinTarget() const
+{
+	ACharacter* Me = GetOwnerCharacter();
+
+	if (!Me)
+	{
+		return nullptr;
+	}
+
+	ASOMaterial* Nearest = nullptr;
+	float NearestDistance = MaxJoinDistance;
+
+	for (TActorIterator<ASOMaterial> It(GetWorld()); It; ++It)
+	{
+		ASOMaterial* Material = *It;
+
+		if (Material->GetState() != EMaterialState::Supported)
+		{
+			continue;
+		}
+
+		for (int32 EndIndex = 0; EndIndex < 2; ++EndIndex)
+		{
+			FVector EndLocation;
+
+			if (!Material->GetEndLocation(EndIndex, EndLocation))
+			{
+				continue;
+			}
+
+			float Distance = FVector::Dist(Me->GetActorLocation(), EndLocation);
+
+			if (Distance < NearestDistance)
+			{
+				NearestDistance = Distance;
+				Nearest = Material;
+			}
+		}
+	}
+}
+
+void USOMaterialInteractionComponent::OnRep_JoinProgress()
+{
+	NotifyJoinProgressChanged();
+}
+
