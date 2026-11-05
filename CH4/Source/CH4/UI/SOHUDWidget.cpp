@@ -82,7 +82,7 @@ void USOHUDWidget::RefreshSlot(USOInventoryComponent* Inventory, bool bBackpack,
 		}
 
 		const FSOItemData* Data = Inventory->FindItemData(InventorySlot->ItemID);
-		SetSlot(bBackpack, Index, InventorySlot->ItemID, Data ? Data->Icon.Get() : nullptr, 0);
+		SetSlot(bBackpack, Index, InventorySlot->ItemID, Data ? Data->Icon.Get() : nullptr, InventorySlot->Quantity);
 	}
 }
 
