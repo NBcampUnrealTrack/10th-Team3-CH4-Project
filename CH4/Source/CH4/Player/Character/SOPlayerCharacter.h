@@ -43,6 +43,8 @@ protected:
 
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
 
+	virtual void Landed(const FHitResult& Hit) override;
+
 public:
 	void SetState(ECurrentPlayerState Temp);
 
@@ -103,5 +105,27 @@ protected:
 
 	bool IsPipeInFront();
 
+#pragma region LedgeGrab
+private:
+	UPROPERTY(BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
+	bool bIsGrabbed;
+
+	FVector TargetGrabLocation;
+	FRotator TargetGrabRotation;
+
+	FTimerHandle GrabTraceTimerHandle;
+	FTimerHandle GrabTransitionTimerHandle;
+
+private:
+	void StartGrabTrace();
+
+	void StopGrabTrace();
+
+	void GrabTrace();
+
+	void UpdateGrabTransition();
+
+	void DetachLedge();
+#pragma endregion
 
 };
