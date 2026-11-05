@@ -6,6 +6,18 @@
 #include "GameFramework/PlayerState.h"
 #include "SOPlayerState.generated.h"
 
+UENUM(BlueprintType)
+enum class ECurrentPlayerState : uint8
+{
+	None					UMETA(DisplayName = "None"),
+	Idle					UMETA(DisplayName = "Idle"),
+	Wake					UMETA(DisplayName = "Wake"),
+	Run					UMETA(DisplayName = "Run"),
+	Jump					UMETA(DisplayName = "Jump"),
+	HoldingPipe		UMETA(DisplayName = "HoldingPipe"),
+	HoldingObj			UMETA(DisplayName = "HoldingObj"),
+	Die					UMETA(DisplayName = "Die"),
+};
 
 UCLASS()
 class CH4_API ASOPlayerState : public APlayerState
@@ -24,10 +36,13 @@ protected:
 	float MinusStamina;
 
 	bool bCanRun;
+	bool bIsClimb;
 
 	float DrainRunPerSec = 20.0f;
 	float RegenDelay = 1.0f;
 	float TimerInterval = 0.1f;
+
+	float CurrentDrain;
 #pragma endregion
 
 public:
@@ -38,19 +53,27 @@ public:
 	float GetCurrentStamina() { return CurrentStamina; }
 
 	bool GetbCanRun() { return bCanRun; }
+	bool GetbIsClimb() { return bIsClimb; }
 
-	void StartRunDrain();
+	void SetbIsClimb(bool Temp) { bIsClimb = Temp; }
+
+	void StartDrain(float Temp);
+	void ChangeDrain(float Temp);
+	void StopDrain();
+
 	void StartRegenStamina();
 
 private:
 	FTimerHandle DrainTimer;
 	FTimerHandle RegenTimer;
 	FTimerHandle MinusTimer;
+	FTimerHandle WaitingTimer;
 
 protected:
-	void DrainStamina();
+	void DrainStamina(float Temp);
 	
 	void RegenStamina();
 
+	void WaitingRegen();
 	//void IncreaseMinusStamina();
 };
