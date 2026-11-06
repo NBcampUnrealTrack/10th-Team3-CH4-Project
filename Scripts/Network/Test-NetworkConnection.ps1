@@ -4,12 +4,17 @@ param(
     [ValidateRange(1024, 65533)][int]$Port = 17777,
     [ValidateRange(15, 300)][int]$TimeoutSeconds = 90,
     [switch]$Readiness,
-    [switch]$Authority
+    [switch]$Authority,
+    [switch]$PlayerCharacter
 )
 
 # Real listen-server + client processes. Requires a built editor and generated map.
 # NullRHI verifies connections/replication only, not rendering or input feel.
 $ErrorActionPreference = 'Stop'
+if ($PlayerCharacter -and ($Readiness -or $Authority))
+{
+    throw '-PlayerCharacter supports connection tests only.'
+}
 if ($Readiness -and $Authority)
 {
     throw 'Choose either -Readiness or -Authority.'
@@ -18,6 +23,12 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $projectFile = Join-Path $repoRoot 'CH4/CH4.uproject'
 $editor = Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 $mapFile = Join-Path $repoRoot 'CH4/Content/Project/Tests/Network/L_NetworkTest.umap'
+$testMap = '/Game/Project/Tests/Network/L_NetworkTest'
+if ($PlayerCharacter)
+{
+    $testMap = '/Game/Stick_On/TestMaps/Player_Test/L_TestPlayer'
+    $mapFile = Join-Path $repoRoot 'CH4/Content/Stick_On/TestMaps/Player_Test/L_TestPlayer.umap'
+}
 if (-not (Test-Path $editor) -or -not (Test-Path $mapFile))
 {
     throw 'Editor or network test map missing. Build CH4Editor and generate the map first.'
@@ -372,7 +383,7 @@ try
     ))
     {
         Write-Output "RUN: $($scenario.Name)"
-        $listen = Start-Peer "$($scenario.Name)-host" "/Game/Project/Tests/Network/L_NetworkTest?listen?Name=$($scenario.HostName)" $Port
+        $listen = Start-Peer "$($scenario.Name)-host" "${testMap}?listen?Name=$($scenario.HostName)" $Port
         Wait-Condition { Get-Snapshot $listen 'ListenServer' 1 } 'listen host with one possessed pawn'
         $client = Start-Peer "$($scenario.Name)-client" "127.0.0.1:$Port`?Name=$($scenario.ClientName)" ($Port + 1)
         if ($scenario.Race)
@@ -404,6 +415,18 @@ try
                 $hostView.Groups[2].Value.Contains(":$($scenario.HostName):Pawn") -and
                 $hostView.Groups[2].Value.Contains(":$($winner.Name):Pawn")
         } 'replicated named peers after role exchange'
+        if ($PlayerCharacter)
+        {
+            foreach ($peer in @($listen, $winner))
+            {
+                Wait-Condition {
+                    $log = Read-PeerLog $peer
+                    $log -match 'SO_PLAYER InputMappingReady ' -and
+                        $log -match 'NET_TEST PlayerMovementGate Enabled=1 Pawn=BP_SOPlayerCharacter_C' -and
+                        (Get-Readiness $peer).Starts -eq 1
+                } 'team character input and readiness gate'
+            }
+        }
         $hostSnapshot = Get-Snapshot $listen 'ListenServer' 2
         $clientSnapshot = Get-Snapshot $winner 'Client' 2
         if ($hostSnapshot.Groups[2].Value -ne $clientSnapshot.Groups[2].Value)

@@ -13,6 +13,42 @@
 #include "NetworkTestSessionSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "TimerManager.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Player/Character/SOPlayerCharacter.h"
+
+void ANetworkTestPlayerController::ClientRestart_Implementation(APawn* NewPawn)
+{
+	Super::ClientRestart_Implementation(NewPawn);
+	RefreshPlayerMovementGate();
+}
+
+void ANetworkTestPlayerController::RefreshPlayerMovementGate()
+{
+	ASOPlayerCharacter* PlayerCharacter = Cast<ASOPlayerCharacter>(GetPawn());
+	if (!IsLocalController() || !PlayerCharacter)
+	{
+		return;
+	}
+	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+	const bool bReady = State && State->GetReadiness().bStarted;
+	if (GatedPawn.Get() == PlayerCharacter && bPlayerMovementUnlocked == bReady)
+	{
+		return;
+	}
+	GatedPawn = PlayerCharacter;
+	bPlayerMovementUnlocked = bReady;
+	if (bReady)
+	{
+		PlayerCharacter->EnableInput(this);
+		PlayerCharacter->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	}
+	else
+	{
+		PlayerCharacter->DisableInput(this);
+		PlayerCharacter->GetCharacterMovement()->DisableMovement();
+	}
+	UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST PlayerMovementGate Enabled=%d Pawn=%s"), bReady, *PlayerCharacter->GetClass()->GetName());
+}
 
 void ANetworkTestPlayerController::BeginPlay()
 {
@@ -76,6 +112,7 @@ FString ANetworkTestPlayerController::DescribeConnection() const
 
 void ANetworkTestPlayerController::ReportConnection()
 {
+	RefreshPlayerMovementGate();
 	if (!bAppliedTestName && PlayerState && GetPawn())
 	{
 		// Optional runner identity. SetName uses the engine's owned ServerChangeName

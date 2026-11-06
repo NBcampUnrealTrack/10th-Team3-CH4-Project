@@ -36,17 +36,6 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 void ASOPlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
-	
-	if (IsLocallyControlled() == true)
-	{
-		ASOPlayerController* PC = Cast<ASOPlayerController>(GetController());
-		checkf(IsValid(PC) == true, TEXT("PlayerController is Invalid."));
-
-		UEnhancedInputLocalPlayerSubsystem* EILPS = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer());
-		checkf(IsValid(EILPS) == true, TEXT("EnhancedInputLocalPlayerSubsystem is invalid."));
-
-		EILPS->AddMappingContext(InputMappingContext, 0);
-	}
 
 	SetState(ECurrentPlayerState::Idle);
 }
@@ -54,6 +43,21 @@ void ASOPlayerCharacter::BeginPlay()
 void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	// Called after local possession, including the remote client's ClientRestart.
+	if (ASOPlayerController* PC = Cast<ASOPlayerController>(GetController()))
+	{
+		if (ULocalPlayer* LocalPlayer = PC->GetLocalPlayer())
+		{
+			if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+			{
+				if (InputMappingContext)
+				{
+					Subsystem->AddMappingContext(InputMappingContext, 0);
+					UE_LOG(LogTemp, Display, TEXT("SO_PLAYER InputMappingReady Pawn=%s"), *GetName());
+				}
+			}
+		}
+	}
 
 	UEnhancedInputComponent* EIC = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
 

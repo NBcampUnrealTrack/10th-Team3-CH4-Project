@@ -101,7 +101,7 @@ runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정�
 
 1. Steam 클라이언트에 로그인한다. 두 PC에서 서로 다른 계정과 동일한 게임 빌드를 사용한다.
 2. `Content/Project/Tests/Network/L_NetworkMenu`를 열고 별도 게임 프로세스로 실행한다. PIE의 여러 창을 인터넷 Steam 검증으로 세지 않는다.
-3. 호스트는 **방 만들기 (2인)**. 성공하면 `L_NetworkTest?listen`으로 이동한다.
+3. 호스트는 **방 만들기 (2인)**. 성공하면 `L_TestPlayer?listen`으로 이동한다.
 4. 참가자는 **방 검색** 후 호스트 이름이 표시된 행의 **참가** 버튼을 누른다. 참가 결과의 접속 주소로 이동하며 별도 OpenLevel을 호출하지 않는다.
 5. 기존 테스트의 두 플레이어 표시/준비/이동을 확인한다. 테스트 맵 콘솔에서 `NetworkTestLeaveSession`을 실행하면 세션을 종료하고 메뉴로 돌아간다. 호스트 실행 시 연결된 참가자도 영향을 받는다.
 6. 메뉴에 기존 세션 오류가 표시되면 **세션 정리** 후 재시도한다. 검색/생성/참가 도중에는 버튼을 비활성화한다.
@@ -117,5 +117,17 @@ runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정�
 - 진단은 `NET_TEST_SESSION` 로그를 사용한다. 초대 수락 자동 참가, 호스트 이전, 실게임 복구 정책은 이번 범위 밖이다.
 
 로컬 회귀 runner는 `-nosteam` 및 `DefaultPlatformService=NULL`을 강제한다. 프로젝트의 Steam 설정과 별도로 기존 직접 IP 연결/준비/권한 계약을 검증하며, Steam 연결 성공을 증명하지 않는다.
+
+### 팀원 캐릭터 테스트
+
+`L_TestPlayer`는 `BP_NetworkPlayerTestGameMode`를 사용한다. Pawn은 팀원의 `BP_SOPlayerCharacter`, Controller는 `ASOPlayerController`를 상속한 `NetworkTestPlayerController`, PlayerState는 `SOPlayerState`다. PlayerStart 두 곳을 사용하며 두 명의 초기화 확인이 완료되면 입력과 이동을 허용한다. 기존 `L_NetworkTest`는 독립 회귀 테스트용으로 유지한다.
+
+```powershell
+./Scripts/Network/Test-NetworkConnection.ps1 -PlayerCharacter
+```
+
+이 옵션은 팀원 캐릭터로 접속·소유 관계·정원·입력 매핑 등록·준비 후 이동 허용을 확인한다. 실제 화면에서 걷기·회전·점프를 양쪽에서 확인하는 시험은 별도로 진행한다. 달리기 속도, 스태미너, 등반과 매달리기의 네트워크 처리는 이번 연결 범위에 포함하지 않는다.
+
+맵 연결 재설정은 Editor 빌드 후 에디터를 종료하고 `SetupPlayerNetworkTest.py`를 `-run=pythonscript`로 실행한다. 원본 맵 백업은 `Saved/CharacterIntegration/`에 보관한다. 이 스크립트는 테스트 맵의 GameMode를 변경하고 PlayerStart가 하나일 때 두 번째 지점을 추가한다.
 
 `SetupNetworkTestMenu.py`는 에디터 종료 후 실행한다. 기존 GameInstance BP와 메뉴 맵 액터를 보존하고 메뉴 맵의 GameMode override만 설정한다. 다른 부모를 가진 기존 동명 WBP는 덮어쓰지 않는다.

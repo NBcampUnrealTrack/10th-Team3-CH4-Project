@@ -11,6 +11,21 @@
 #include "NetworkTestPlayerController.h"
 #include "NetworkTestTarget.h"
 #include "TimerManager.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Player/Character/SOPlayerCharacter.h"
+
+void ANetworkTestGameMode::RestartPlayer(AController* NewPlayer)
+{
+	Super::RestartPlayer(NewPlayer);
+	const ANetworkTestGameState* State = GetGameState<ANetworkTestGameState>();
+	if (NewPlayer && State && !State->GetReadiness().bStarted)
+	{
+		if (ASOPlayerCharacter* Character = Cast<ASOPlayerCharacter>(NewPlayer->GetPawn()))
+		{
+			Character->GetCharacterMovement()->DisableMovement();
+		}
+	}
+}
 
 DEFINE_LOG_CATEGORY(LogNetworkTest);
 
@@ -51,6 +66,10 @@ void ANetworkTestGameMode::InvalidateReadiness()
 void ANetworkTestGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+	if (!bSpawnTestTargets)
+	{
+		return;
+	}
 	// Fixed geometry for L_NetworkTest only: near, out-of-range, and disposable.
 	const TArray<FVector> Locations = { FVector(150, 0, 120), FVector(2000, 0, 120), FVector(150, 100, 120) };
 	for (int32 Index = 0; Index < Locations.Num(); ++Index)
@@ -191,6 +210,16 @@ void ANetworkTestGameMode::ConfirmInitialData(APlayerController* Requester, cons
 		Snapshot.bStarted = true;
 		++Snapshot.StartCount;
 		Snapshot.ServerStartTime = State->GetServerWorldTimeSeconds();
+		for (const TWeakObjectPtr<APlayerController>& Participant : Participants)
+		{
+			if (Participant.IsValid())
+			{
+				if (ASOPlayerCharacter* Character = Cast<ASOPlayerCharacter>(Participant->GetPawn()))
+				{
+					Character->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+				}
+			}
+		}
 		if (FParse::Param(FCommandLine::Get(), TEXT("NetworkTestAuthority")))
 		{
 			GetWorldTimerManager().SetTimer(RetireTargetTimer, this,

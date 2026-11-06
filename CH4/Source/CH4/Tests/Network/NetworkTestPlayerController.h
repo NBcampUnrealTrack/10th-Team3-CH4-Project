@@ -2,14 +2,14 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
-#include "GameFramework/PlayerController.h"
+#include "Player/Controller/SOPlayerController.h"
 #include "NetworkTestPlayerController.generated.h"
 
 class ANetworkTestTarget;
 
 // Observes replicated fixture data and acknowledges it through the owned RPC.
 UCLASS(NotBlueprintable)
-class CH4_API ANetworkTestPlayerController : public APlayerController
+class CH4_API ANetworkTestPlayerController : public ASOPlayerController
 {
 	GENERATED_BODY()
 
@@ -26,10 +26,14 @@ public:
 	}
 
 protected:
+	virtual void ClientRestart_Implementation(APawn* NewPawn) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	void RefreshPlayerMovementGate();
+	TWeakObjectPtr<APawn> GatedPawn;
+	bool bPlayerMovementUnlocked = false;
 	void ReportConnection();
 	void CheckInitialData();
 	void RunAuthorityProbe();
