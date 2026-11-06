@@ -24,6 +24,9 @@ public:
 	void NetworkTestStartVoice();
 	UFUNCTION(Exec)
 	void NetworkTestStopVoice();
+	UFUNCTION(Exec)
+	void NetworkTestToggleVoiceMode();
+	bool IsVoiceActivationEnabled() const { return bVoiceActivationEnabled; }
 	const FString& GetLastTestAction() const
 	{
 		return LastTestAction;
@@ -35,6 +38,8 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	bool bVoiceActivationEnabled = false;
+	void ReleaseVoiceKey();
 	void ReportConnection();
 	void CheckInitialData();
 	void RunAuthorityProbe();

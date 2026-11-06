@@ -19,12 +19,13 @@ void ANetworkTestPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
 	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &ThisClass::NetworkTestStartVoice);
-	InputComponent->BindKey(EKeys::V, IE_Released, this, &ThisClass::NetworkTestStopVoice);
+	InputComponent->BindKey(EKeys::V, IE_Released, this, &ThisClass::ReleaseVoiceKey);
+	InputComponent->BindKey(EKeys::B, IE_Pressed, this, &ThisClass::NetworkTestToggleVoiceMode);
 }
 
 void ANetworkTestPlayerController::NetworkTestStartVoice()
 {
-	if (IsLocalController())
+	if (IsLocalController() && !bVoiceActivationEnabled)
 	{
 		// Same OSS voice path as Advanced Sessions Start Networked Voice.
 		// 테스트 코드 작성 필요: 두 Steam 계정의 패키지에서 실제 양방향 송수신을 확인한다.
@@ -36,8 +37,34 @@ void ANetworkTestPlayerController::NetworkTestStopVoice()
 {
 	if (IsLocalController())
 	{
+		bVoiceActivationEnabled = false;
 		StopTalking();
 	}
+}
+
+void ANetworkTestPlayerController::ReleaseVoiceKey()
+{
+	if (!bVoiceActivationEnabled)
+	{
+		NetworkTestStopVoice();
+	}
+}
+
+// TODO: 추후에 설정 UI에서 음성채팅 모드를 변경할 수 있도록 하기
+void ANetworkTestPlayerController::NetworkTestToggleVoiceMode()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+	if (bVoiceActivationEnabled)
+	{
+		NetworkTestStopVoice();
+		return;
+	}
+	bVoiceActivationEnabled = true;
+	// Keep capture enabled so the Windows voice silence detector can gate the audio.
+	StartTalking();
 }
 
 void ANetworkTestPlayerController::BeginPlay()
@@ -346,8 +373,12 @@ void ANetworkTestHUD::DrawHUD()
 	{
 		DrawText(TEXT("NETWORK TEST - MOCK initialization, no gameplay/inventory"), FLinearColor::Yellow, 20, 20);
 		DrawText(PC->DescribeConnection(), FLinearColor::White, 20, 45);
-		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump | Hold V: voice (Steam)"), FLinearColor::White, 20, 70);
+		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump"), FLinearColor::White, 20, 70);
 		DrawText(PC->DescribeReadiness(), FLinearColor::Yellow, 20, 95);
 		DrawText(PC->GetLastTestAction(), FLinearColor::White, 20, 120);
+		DrawText(PC->IsVoiceActivationEnabled()
+			? TEXT("Voice activation ON | B: return to push-to-talk")
+			: TEXT("Push-to-talk | Hold V: talk | B: enable voice activation"),
+			FLinearColor::White, 20, 145);
 	}
 }

@@ -126,8 +126,10 @@ runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정�
 
 - DefaultEngine.ini: [OnlineSubsystem] bHasVoiceEnabled=true, [Voice] bEnabled=true.
 - DefaultGame.ini: [/Script/Engine.GameSession] bRequiresPushToTalk=true.
-- 같은 Steam 게임 세션에 접속한 후 L_NetworkTest에서 V를 누르는 동안 송신, 놓으면 중단. 메뉴 단계의 로비 음성이나 상시 송신은 구현하지 않았다.
-- 수동 진단 명령: NetworkTestStartVoice / NetworkTestStopVoice. Start 명령은 Stop 또는 맵 종료까지 송신 요청을 유지한다.
+- 같은 Steam 세션의 L_NetworkTest에서 기본은 V를 누르는 동안 송신하는 모드다. B를 누르면 해당 플레이어만 음성 감지 모드로 전환되고, 다시 B를 누르면 송신을 중단하고 V 키 모드로 돌아간다. HUD에 선택한 모드를 표시한다.
+- 음성 감지 모드에서는 마이크 캡처를 유지하고 Windows UE Voice의 입력 음량 임계값으로 무음을 걸러낸다. 큰 주변 소리도 전송될 수 있다. 새 컨트롤러에서는 기본 V 키 모드로 시작한다.
+- 두 PC 시험 시 B로 전환하고 V 없이 말하기, 잠시 조용히 있기, V를 눌렀다 놓은 뒤 다시 말하기, B로 돌아간 뒤 V를 누르지 않고 말하기를 양방향으로 확인한다.
+- 수동 진단 명령: NetworkTestStartVoice / NetworkTestStopVoice / NetworkTestToggleVoiceMode. Stop 명령은 음성 감지 모드에서도 송신을 중단하고 V 키 모드로 돌아간다.
 - 방 나가기와 테스트 PC EndPlay에서 송신을 중단한다. 음성 입력은 Pawn이 아니라 PC에 있어 이동 준비 잠금과 독립적이다. 실제 생산 캐릭터/관전 컨트롤러 연동은 후속 작업이다.
 - 로컬/원격 Talker 등록은 엔진 Steam 세션의 등록 경로를 사용한다. 매 프레임 등록하거나 음성 데이터를 게임 RPC로 전송하지 않는다.
 - 두 PC에서 서로 다른 Steam 계정으로 같은 새 Development 패키지를 실행한다. Windows 마이크 접근 허용, 입력 장치와 헤드셋을 확인한다. Discord 등의 통화는 끄고 게임 음성만 들리는지 구분한다.
