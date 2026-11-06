@@ -11,7 +11,7 @@ public class CH4 : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput" });
 
 		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "OnlineSubsystem" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "OnlineSubsystemUtils" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "OnlineSubsystemUtils", "Water" });
 
 		PublicIncludePaths.AddRange(new string[] { "CH4" });
 
