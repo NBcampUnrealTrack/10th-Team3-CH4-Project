@@ -503,6 +503,66 @@ bool USOInventoryComponent::CanAccessInventory(const USOInventoryComponent* Inve
 	return Distance <= MaxBackpackAccessDistance;
 }
 
+bool USOInventoryComponent::CanConsumeForJoint(int32 SlotIndex) const
+{
+	const FInventorySlot* Slot = GetSlot(SlotIndex);
+
+	if (!Slot || Slot ->IsEmpty())
+	{
+		return false;
+	}
+
+	const FSOItemData* ItemData = FindItemData(Slot->ItemID);
+
+	if (!ItemData || !ItemData->bIsJointItem)
+	{
+		return false;
+	}
+
+	if (ItemData->bConsumeRemaining)
+	{
+		return Slot->RemainingAmount >= ItemData->JoinCost;
+	}
+
+	return Slot->Quantity >= ItemData->JoinCost;
+}
+
+bool USOInventoryComponent::ConsumeForJoint(int32 SlotIndex)
+{
+
+	if (!GetOwner()->HasAuthority() || !CanConsumeForJoint(SlotIndex))
+	{
+		return false;
+	}
+
+	FInventorySlot& Slot = InventorySlots[SlotIndex];
+
+	const FSOItemData* ItemData = FindItemData(Slot.ItemID);
+
+	if (ItemData->bConsumeRemaining)
+	{
+		Slot.RemainingAmount -= ItemData->JoinCost;
+
+		if (Slot.RemainingAmount <= 0)
+		{
+			Slot.Quantity -= 1;
+			Slot.RemainingAmount = ItemData->MaxRemainingAmount;
+		}
+	}
+	else
+	{
+		Slot.Quantity -= ItemData->JoinCost;
+	}
+
+	if (Slot.Quantity <= 0)
+	{
+		Slot.Clear();
+	}
+
+	NotifyInventoryChanged();
+	return true;
+}
+
 APlayerState* USOInventoryComponent::GetOwnerPlayerState() const
 {
 	APawn* Pawn = Cast<APawn>(GetOwner());

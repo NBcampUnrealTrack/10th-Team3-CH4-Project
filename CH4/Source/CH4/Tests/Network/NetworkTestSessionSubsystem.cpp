@@ -1,0 +1,319 @@
+#include "NetworkTestSessionSubsystem.h"
+
+#include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Interfaces/OnlineIdentityInterface.h"
+#include "Kismet/GameplayStatics.h"
+#include "Online/OnlineSessionNames.h"
+#include "OnlineSubsystem.h"
+#include "OnlineSubsystemUtils.h"
+
+// 테스트 코드 작성 필요: 두 Steam 계정에서 생성/검색/참가, 오래된 결과, 연결 실패 후 재시도를 검증한다.
+
+namespace
+{
+	const FName ProjectKey(TEXT("STICK_ON_TEST"));
+	const FString ProjectValue(TEXT("StickOn_NetworkTest_v1"));
+	const FName TestMap(TEXT("/Game/Project/Tests/Network/L_NetworkTest"));
+	const FName MenuMap(TEXT("/Game/Project/Tests/Network/L_NetworkMenu"));
+}
+
+void UNetworkTestSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &ThisClass::OnNetworkFailure);
+	TravelFailureHandle = GEngine->OnTravelFailure().AddUObject(this, &ThisClass::OnTravelFailure);
+}
+
+void UNetworkTestSessionSubsystem::Deinitialize()
+{
+	ClearSessionDelegates();
+	if (GEngine)
+	{
+		GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
+		GEngine->OnTravelFailure().Remove(TravelFailureHandle);
+	}
+	Search.Reset();
+	Sessions.Reset();
+	Super::Deinitialize();
+}
+
+void UNetworkTestSessionSubsystem::ClearSessionDelegates()
+{
+	if (Sessions.IsValid())
+	{
+		Sessions->ClearOnCreateSessionCompleteDelegate_Handle(CreateHandle);
+		Sessions->ClearOnStartSessionCompleteDelegate_Handle(StartHandle);
+		Sessions->ClearOnFindSessionsCompleteDelegate_Handle(FindHandle);
+		Sessions->ClearOnJoinSessionCompleteDelegate_Handle(JoinHandle);
+		Sessions->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
+	}
+}
+
+void UNetworkTestSessionSubsystem::SetStatus(const FString& Message, bool bInBusy)
+{
+	Status = Message;
+	bBusy = bInBusy;
+	UE_LOG(LogTemp, Display, TEXT("NET_TEST_SESSION Busy=%d Status=%s"), bBusy, *Status);
+	OnChanged.Broadcast();
+}
+
+bool UNetworkTestSessionSubsystem::PrepareOperation()
+{
+	if (bBusy)
+	{
+		return false;
+	}
+	IOnlineSubsystem* Online = Online::GetSubsystem(GetWorld());
+	if (!Online || Online->GetSubsystemName() != FName(TEXT("STEAM")))
+	{
+		SetStatus(TEXT("Steam 초기화 실패: Steam 로그인 후 별도 게임 프로세스로 실행하세요."));
+		return false;
+	}
+	const IOnlineIdentityPtr Identity = Online->GetIdentityInterface();
+	if (!Identity.IsValid() || Identity->GetLoginStatus(0) != ELoginStatus::LoggedIn)
+	{
+		SetStatus(TEXT("Steam 로그인이 필요합니다."));
+		return false;
+	}
+	Sessions = Online->GetSessionInterface();
+	if (!Sessions.IsValid() || !GetGameInstance()->GetFirstLocalPlayerController())
+	{
+		SetStatus(TEXT("로컬 플레이어 또는 세션 인터페이스를 찾을 수 없습니다."));
+		return false;
+	}
+	if (Sessions->GetNamedSession(NAME_GameSession))
+	{
+		SetStatus(TEXT("기존 세션이 있습니다. '세션 정리' 후 다시 시도하세요."));
+		return false;
+	}
+	RecoveryError.Reset();
+	return true;
+}
+
+void UNetworkTestSessionSubsystem::HostSession()
+{
+	if (!PrepareOperation())
+	{
+		return;
+	}
+	Results.Reset();
+	FOnlineSessionSettings Settings;
+	Settings.NumPublicConnections = 2;
+	Settings.bIsLANMatch = false;
+	Settings.bIsDedicated = false;
+	Settings.bShouldAdvertise = true;
+	Settings.bUsesPresence = true;
+	Settings.bUseLobbiesIfAvailable = true;
+	Settings.bAllowJoinInProgress = true;
+	Settings.bAllowInvites = true;
+	Settings.bAllowJoinViaPresence = true;
+	Settings.Set(ProjectKey, ProjectValue, EOnlineDataAdvertisementType::ViaOnlineService);
+	SetStatus(TEXT("Steam 방 생성 중..."), true);
+	CreateHandle = Sessions->AddOnCreateSessionCompleteDelegate_Handle(
+		FOnCreateSessionCompleteDelegate::CreateUObject(this, &ThisClass::OnCreated));
+	if (!Sessions->CreateSession(0, NAME_GameSession, Settings) && CreateHandle.IsValid())
+	{
+		OnCreated(NAME_GameSession, false);
+	}
+}
+
+void UNetworkTestSessionSubsystem::OnCreated(FName SessionName, bool bSuccess)
+{
+	Sessions->ClearOnCreateSessionCompleteDelegate_Handle(CreateHandle);
+	if (!bSuccess)
+	{
+		SetStatus(TEXT("방 생성 실패. 기존 세션이 남았다면 세션 정리 후 재시도하세요."));
+		return;
+	}
+	StartHandle = Sessions->AddOnStartSessionCompleteDelegate_Handle(
+		FOnStartSessionCompleteDelegate::CreateUObject(this, &ThisClass::OnStarted));
+	if (!Sessions->StartSession(NAME_GameSession) && StartHandle.IsValid())
+	{
+		OnStarted(NAME_GameSession, false);
+	}
+}
+
+void UNetworkTestSessionSubsystem::OnStarted(FName SessionName, bool bSuccess)
+{
+	Sessions->ClearOnStartSessionCompleteDelegate_Handle(StartHandle);
+	if (!bSuccess)
+	{
+		RecoverFromFailure(TEXT("온라인 세션 시작 실패"));
+		return;
+	}
+	SetStatus(TEXT("방 생성 완료. 테스트 맵으로 이동 중..."), true);
+	UGameplayStatics::OpenLevel(this, TestMap, true, TEXT("listen"));
+}
+
+void UNetworkTestSessionSubsystem::FindSessions()
+{
+	if (!PrepareOperation())
+	{
+		return;
+	}
+	Results.Reset();
+	Search = MakeShared<FOnlineSessionSearch>();
+	Search->MaxSearchResults = 100;
+	Search->bIsLanQuery = false;
+	Search->QuerySettings.Set(SEARCH_LOBBIES, true, EOnlineComparisonOp::Equals);
+	Search->QuerySettings.Set(ProjectKey, ProjectValue, EOnlineComparisonOp::Equals);
+	SetStatus(TEXT("Steam 방 검색 중..."), true);
+	FindHandle = Sessions->AddOnFindSessionsCompleteDelegate_Handle(
+		FOnFindSessionsCompleteDelegate::CreateUObject(this, &ThisClass::OnFound));
+	if (!Sessions->FindSessions(0, Search.ToSharedRef()) && FindHandle.IsValid())
+	{
+		OnFound(false);
+	}
+}
+
+void UNetworkTestSessionSubsystem::OnFound(bool bSuccess)
+{
+	Sessions->ClearOnFindSessionsCompleteDelegate_Handle(FindHandle);
+	Results.Reset();
+	if (bSuccess && Search.IsValid())
+	{
+		for (const FOnlineSessionSearchResult& Result : Search->SearchResults)
+		{
+			FString Value;
+			if (Result.IsValid() && Result.Session.SessionSettings.Get(ProjectKey, Value)
+				&& Value == ProjectValue && Result.Session.NumOpenPublicConnections > 0)
+			{
+				Results.Add(Result);
+			}
+		}
+	}
+	SetStatus(bSuccess ? FString::Printf(TEXT("참가 가능한 방 %d개. 참가할 방을 선택하세요."), Results.Num())
+		: TEXT("방 검색 실패. Steam 연결을 확인하고 다시 검색하세요."));
+}
+
+FString UNetworkTestSessionSubsystem::GetResultLabel(int32 ResultIndex) const
+{
+	if (!Results.IsValidIndex(ResultIndex))
+	{
+		return FString();
+	}
+	const FOnlineSession& Session = Results[ResultIndex].Session;
+	const int32 Capacity = Session.SessionSettings.NumPublicConnections;
+	return FString::Printf(TEXT("%s — %d/%d — 참가"), *Session.OwningUserName,
+		Capacity - Session.NumOpenPublicConnections, Capacity);
+}
+
+void UNetworkTestSessionSubsystem::JoinSession(int32 ResultIndex)
+{
+	if (!PrepareOperation())
+	{
+		return;
+	}
+	if (!Results.IsValidIndex(ResultIndex))
+	{
+		SetStatus(TEXT("유효하지 않은 검색 결과입니다. 다시 검색하세요."));
+		return;
+	}
+	FOnlineSessionSearchResult Selected = Results[ResultIndex];
+	// Steam treats these flags as equivalent. These results came from lobby search only.
+	Selected.Session.SessionSettings.bUsesPresence = true;
+	Selected.Session.SessionSettings.bUseLobbiesIfAvailable = true;
+	SetStatus(TEXT("선택한 방에 참가 중..."), true);
+	JoinHandle = Sessions->AddOnJoinSessionCompleteDelegate_Handle(
+		FOnJoinSessionCompleteDelegate::CreateUObject(this, &ThisClass::OnJoined));
+	if (!Sessions->JoinSession(0, NAME_GameSession, Selected) && JoinHandle.IsValid())
+	{
+		OnJoined(NAME_GameSession, EOnJoinSessionCompleteResult::UnknownError);
+	}
+}
+
+void UNetworkTestSessionSubsystem::OnJoined(FName SessionName, EOnJoinSessionCompleteResult::Type Result)
+{
+	Sessions->ClearOnJoinSessionCompleteDelegate_Handle(JoinHandle);
+	if (Result != EOnJoinSessionCompleteResult::Success)
+	{
+		RecoverFromFailure(FString::Printf(TEXT("방 참가 실패 (코드 %d). 방이 닫혔거나 가득 찼을 수 있습니다."), int32(Result)));
+		return;
+	}
+	FString Address;
+	APlayerController* Controller = GetGameInstance()->GetFirstLocalPlayerController();
+	if (!Controller || !Sessions->GetResolvedConnectString(NAME_GameSession, Address) || Address.IsEmpty())
+	{
+		RecoverFromFailure(TEXT("호스트 접속 주소를 확인할 수 없습니다."));
+		return;
+	}
+	SetStatus(TEXT("호스트에 연결 중..."), true);
+	Controller->ClientTravel(Address, TRAVEL_Absolute);
+}
+
+void UNetworkTestSessionSubsystem::LeaveSession()
+{
+	if (DestroyHandle.IsValid())
+	{
+		return;
+	}
+	// Permit leaving after travel, but never interrupt an in-flight create/search/join callback.
+	if (CreateHandle.IsValid() || StartHandle.IsValid() || FindHandle.IsValid() || JoinHandle.IsValid())
+	{
+		return;
+	}
+	if (!Sessions.IsValid() || !Sessions->GetNamedSession(NAME_GameSession))
+	{
+		SetStatus(TEXT("정리할 세션이 없습니다."));
+		return;
+	}
+	SetStatus(TEXT("세션 정리 중..."), true);
+	DestroyHandle = Sessions->AddOnDestroySessionCompleteDelegate_Handle(
+		FOnDestroySessionCompleteDelegate::CreateUObject(this, &ThisClass::OnDestroyed));
+	if (!Sessions->DestroySession(NAME_GameSession) && DestroyHandle.IsValid())
+	{
+		OnDestroyed(NAME_GameSession, false);
+	}
+}
+
+void UNetworkTestSessionSubsystem::OnDestroyed(FName SessionName, bool bSuccess)
+{
+	Sessions->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
+	if (!bSuccess)
+	{
+		SetStatus(TEXT("세션 정리 실패. 다시 시도하거나 게임을 재실행하세요."));
+		return;
+	}
+	Results.Reset();
+	SetStatus(RecoveryError.IsEmpty() ? TEXT("세션 정리 완료.") : RecoveryError);
+	RecoveryError.Reset();
+	UGameplayStatics::OpenLevel(this, MenuMap);
+}
+
+void UNetworkTestSessionSubsystem::RecoverFromFailure(const FString& Error)
+{
+	if (DestroyHandle.IsValid())
+	{
+		return;
+	}
+	ClearSessionDelegates();
+	RecoveryError = Error;
+	if (Sessions.IsValid() && Sessions->GetNamedSession(NAME_GameSession))
+	{
+		LeaveSession();
+	}
+	else
+	{
+		SetStatus(Error);
+	}
+}
+
+void UNetworkTestSessionSubsystem::OnNetworkFailure(UWorld* World, UNetDriver* Driver,
+	ENetworkFailure::Type Type, const FString& Error)
+{
+	if (World == GetWorld() && Sessions.IsValid())
+	{
+		RecoverFromFailure(TEXT("연결 실패: ") + Error);
+	}
+}
+
+void UNetworkTestSessionSubsystem::OnTravelFailure(UWorld* World, ETravelFailure::Type Type, const FString& Error)
+{
+	if (World == GetWorld() && Sessions.IsValid())
+	{
+		RecoverFromFailure(TEXT("맵 이동 실패: ") + Error);
+	}
+}

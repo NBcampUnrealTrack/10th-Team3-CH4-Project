@@ -54,6 +54,32 @@ struct TStructOpsTypeTraits<FMaterialRepState> : TStructOpsTypeTraitsBase2<FMate
 	enum { WithNetSerializer = true };
 };
 
+USTRUCT(BlueprintType)
+struct FSOJointRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	int32 EndIndex = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	FName ItemID = NAME_None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	float Durability = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	float MaxDurability = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	bool bUnbreakable = false;
+
+	UPROPERTY(NotReplicated)
+	TWeakObjectPtr<UPrimitiveComponent> AttachedTo;
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnJointsChanged);
+
 UCLASS()
 class CH4_API ASOMaterial : public AActor
 {
@@ -77,6 +103,22 @@ public:
 	ACharacter* GetAssistant() const { return Assistant; }
 
 	bool TryRelease(ACharacter* Requester, bool bForced);
+	bool BeginSupport(ACharacter* Requester);
+	bool EndSupport(ACharacter* Requester);
+
+	bool GetEndLocation(int32 EndIndex, FVector& OutLocation) const;
+	bool FindJointSurface(int32 EndIndex, UPrimitiveComponent*& OutSurface) const;
+	bool HasJoinAtEnd(int32 EndIndex) const;
+	bool AddJoint(int32 EndIndex, FName ItemID, float MaxDurability, bool bUnbreakable, UPrimitiveComponent* Surface);
+
+	UFUNCTION(BlueprintPure, Category = "Joint")
+	const TArray<FSOJointRecord>& GetJoints() const { return Joints; }
+
+	UFUNCTION(BlueprintPure, Category = "Joint")
+	int32 GetJointCount() const { return Joints.Num(); }
+
+	UPROPERTY(BlueprintAssignable, Category = "Joint")
+	FOnJointsChanged OnJointsChanged;
 
 protected:
 	virtual void BeginPlay() override;
@@ -91,6 +133,17 @@ private:
 
 	UPROPERTY(Replicated)
 	TObjectPtr<ACharacter> Assistant;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Joints)
+	TArray<FSOJointRecord> Joints;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Joint")
+	float JointSurfaceRadius = 15.f;
+
+	UFUNCTION()
+	void OnRep_Joints();
+
+	void NotifyJointsChanged();
 
 	UFUNCTION()
 	void OnRep_Material();
