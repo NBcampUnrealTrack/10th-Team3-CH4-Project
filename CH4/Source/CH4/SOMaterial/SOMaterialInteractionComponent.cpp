@@ -9,8 +9,8 @@
 #include "TimerManager.h"
 #include "../SOInventory/SOInventoryComponent.h"
 #include "../SOInventory/SOBackpack.h"
-#include "GameFramwork/PlayerState.h"
-#include "GameFramwork/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
+#include "GameFramework/GameStateBase.h"
 
 // Sets default values for this component's properties
 USOMaterialInteractionComponent::USOMaterialInteractionComponent()
@@ -133,7 +133,7 @@ void USOMaterialInteractionComponent::RequestBeginJoinAuto()
 	RequestBeginJoin(Inventory, SlotIndex);
 }
 
-void USOMaterialInteractionComponent::RequestComplteJoin()
+void USOMaterialInteractionComponent::RequestCompleteJoin()
 {
 	if (bLocalJoinRequested || IsJoining())
 	{
@@ -160,7 +160,7 @@ float USOMaterialInteractionComponent::GetJoinProgress() const
 		return 0.f;
 	}
 
-	const double Elapsed = GameState->GetServerWolldTimeSeconds() - JoinProgress.StartServerTime;
+	const double Elapsed = GameState->GetServerWorldTimeSeconds() - JoinProgress.StartServerTime;
 	return FMath::Clamp(static_cast<float>(Elapsed / JoinProgress.HoldTime), 0.f, 1.f);
 }
 
@@ -169,6 +169,8 @@ void USOMaterialInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlay
 	if (GetOwner() && GetOwner()->HasAuthority() &&
 		(EndPlayReason == EEndPlayReason::Destroyed || EndPlayReason == EEndPlayReason::RemovedFromWorld))
 	{
+		CancelJoin();
+		EndSupport();
 		ReleaseCarried(true);
 	}
 
@@ -352,11 +354,6 @@ void USOMaterialInteractionComponent::Server_BeginJoin_Implementation(ASOMateria
 	BeginJoin(Material, Inventory, SlotIndex);
 }
 
-void USOMaterialInteractionComponent::Server_BeginJoin_Implementation(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex)
-{
-	BeginJoin(Material, Inventory, SlotIndex);
-}
-
 void USOMaterialInteractionComponent::Server_CompleteJoin_Implementation()
 {
 	CompleteJoin();
@@ -475,6 +472,21 @@ void USOMaterialInteractionComponent::CompleteJoin()
 		return;
 	}
 
+	FVector EndLocation;
+	UPrimitiveComponent* Surface = nullptr;
+
+	const bool bEndOk = !Material->HasJoinAtEnd(JoinEndIndex) &&
+		Material->GetEndLocation(JoinEndIndex, EndLocation) &&
+		FVector::Dist(Me->GetActorLocation(), EndLocation) <= MaxJoinDistance &&
+		Material->FindJointSurface(JoinEndIndex, Surface);
+
+	if (!bEndOk)
+	{
+		RejectJoin(EJoinRejectReason::NoSurface);
+		ClearJoin();
+		return;
+	}
+
 	const FName ItemID = Slot->ItemID;
 	const FSOItemData* ItemData = Inventory->FindItemData(ItemID);
 
@@ -485,7 +497,7 @@ void USOMaterialInteractionComponent::CompleteJoin()
 		return;
 	}
 
-	Material->AddJoint(JoinEndIndex, ItemID, ItemData->JoinMaxDurability, ItemData->bUnbreakable, Surface);
+	Material->AddJoint(JoinEndIndex, ItemID, ItemData->JointMaxDurability, ItemData->bUnbreakable, Surface);
 	ClearJoin();
 }
 
@@ -565,6 +577,89 @@ ASOMaterial* USOMaterialInteractionComponent::FindJoinTarget() const
 			}
 		}
 	}
+	return Nearest;
+}
+
+int32 USOMaterialInteractionComponent::FindJoinEnd(ASOMaterial* Material) const
+{
+	ACharacter* Me = GetOwnerCharacter();
+
+	if (!Me || !IsValid(Material))
+	{
+		return INDEX_NONE;
+	}
+
+	int32 BestEnd = INDEX_NONE;
+	float BestDistance = MaxJoinDistance;
+
+	for (int32 EndIndex = 0; EndIndex < 2; ++EndIndex)
+	{
+		FVector EndLocation;
+		UPrimitiveComponent* Surface = nullptr;
+
+		if (Material->HasJoinAtEnd(EndIndex) || !Material->GetEndLocation(EndIndex, EndLocation))
+		{
+			continue;
+		}
+
+		float Distance = FVector::Dist(Me->GetActorLocation(), EndLocation);
+
+		if (Distance <= BestDistance && Material ->FindJointSurface(EndIndex, Surface))
+		{
+			BestDistance = Distance;
+			BestEnd = EndIndex;
+		}
+	}
+	return BestEnd;
+}
+
+bool USOMaterialInteractionComponent::FindJointItemSlot(USOInventoryComponent*& OutInventory, int32& OutSlotIndex) const
+{
+	USOInventoryComponent* MyInventory = GetOwnerInventory();
+
+	if (!MyInventory)
+	{
+		return false;
+	}
+
+	TArray<USOInventoryComponent*> MyInventories;
+	MyInventories.Add(MyInventory);
+
+	if (ASOBackpack* Backpack = MyInventory->GetEquippedBackpack())
+	{
+		MyInventories.Add(Backpack->GetInventoryComponent());
+	}
+
+	for (USOInventoryComponent* Inventory : MyInventories)
+	{
+		if (!Inventory)
+		{
+			continue;
+		}
+		const TArray<FInventorySlot>& Slots = Inventory->GetInventorySlots();
+
+		for (int32 Index = 0; Index < Slots.Num(); ++Index)
+		{
+			if (!Slots[Index].IsLocked() && Inventory->CanConsumeForJoint(Index))
+			{
+				OutInventory = Inventory;
+				OutSlotIndex = Index;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+USOInventoryComponent* USOMaterialInteractionComponent::GetOwnerInventory() const
+{
+	return GetOwner() ? GetOwner()->FindComponentByClass<USOInventoryComponent>() : nullptr;
+}
+
+APlayerState* USOMaterialInteractionComponent::GetOwnerPlayerState() const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	return Pawn ? Pawn->GetPlayerState() : nullptr;
 }
 
 void USOMaterialInteractionComponent::OnRep_JoinProgress()

@@ -86,7 +86,7 @@ struct FSOItemData : public FTableRowBase
 	bool bConsumeRemaining = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint", meta = (EditCondition = "bIsJointItem", ClampMin = "1"))
-	float JoinMaxDurability = 60.f;
+	float JointMaxDurability = 60.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Joint", meta = (EditCondition = "bIsJointItem"))
 	bool bUnbreakable = false;

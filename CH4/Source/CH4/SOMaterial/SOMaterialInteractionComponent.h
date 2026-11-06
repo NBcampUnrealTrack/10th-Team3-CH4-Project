@@ -88,7 +88,7 @@ public:
 	void RequestBeginJoinAuto();
 
 	UFUNCTION(BlueprintCallable, Category = "Joint")
-	void RequestComplteJoin();
+	void RequestCompleteJoin();
 
 	UFUNCTION(BlueprintCallable, Category = "Joint")
 	void RequestCancelJoin();
