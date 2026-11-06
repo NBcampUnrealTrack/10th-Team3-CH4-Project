@@ -6,6 +6,8 @@
 #include "NetworkTestPlayerController.generated.h"
 
 class ANetworkTestTarget;
+class UNetworkTestPauseMenu;
+class UNetworkTestVoiceTalker;
 
 // Observes replicated fixture data and acknowledges it through the owned RPC.
 UCLASS(NotBlueprintable)
@@ -14,6 +16,12 @@ class CH4_API ANetworkTestPlayerController : public ASOPlayerController
 	GENERATED_BODY()
 
 public:
+	void ToggleGameMenu();
+	bool IsGameMenuOpen() const;
+	void SetVoiceSensitivity(float Value);
+	void SetRemoteVoiceVolume(float Value);
+	float VoiceSensitivity = 0.5f;
+	float RemoteVoiceVolume = 1.0f;
 	FString DescribeConnection() const;
 	FString DescribeReadiness() const;
 	UFUNCTION(Exec)
@@ -39,6 +47,10 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	UPROPERTY()
+	TArray<TObjectPtr<UNetworkTestVoiceTalker>> VoiceTalkers;
+	UPROPERTY()
+	TObjectPtr<UNetworkTestPauseMenu> GameMenu;
 	void RefreshPlayerMovementGate();
 	TWeakObjectPtr<APawn> GatedPawn;
 	bool bPlayerMovementUnlocked = false;

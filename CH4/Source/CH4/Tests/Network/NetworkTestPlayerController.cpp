@@ -16,6 +16,98 @@
 #include "TimerManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Player/Character/SOPlayerCharacter.h"
+#include "NetworkTestPauseMenu.h"
+#include "NetworkTestVoiceTalker.h"
+#include "HAL/IConsoleManager.h"
+
+void ANetworkTestPlayerController::SetVoiceSensitivity(float Value)
+{
+	VoiceSensitivity = FMath::Clamp(Value, 0.0f, 1.0f);
+	const float Threshold = FMath::Lerp(0.16f, 0.0f, VoiceSensitivity);
+	for (const TCHAR* Name : { TEXT("voice.SilenceDetectionThreshold"), TEXT("voice.MicNoiseGateThreshold") })
+	{
+		if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name))
+		{
+			Variable->Set(Threshold, ECVF_SetByGameSetting);
+		}
+	}
+}
+
+void ANetworkTestPlayerController::SetRemoteVoiceVolume(float Value)
+{
+	RemoteVoiceVolume = FMath::Clamp(Value, 0.0f, 2.0f);
+	const AGameStateBase* State = GetWorld()->GetGameState();
+	if (!State)
+	{
+		return;
+	}
+	for (APlayerState* PS : State->PlayerArray)
+	{
+		if (IsValid(PS) && PS != PlayerState && PS->GetUniqueId().IsValid())
+		{
+			UVOIPTalker* Existing = UVOIPStatics::GetVOIPTalkerForPlayer(PS->GetUniqueId());
+			if (!Existing)
+			{
+				UNetworkTestVoiceTalker* Talker = NewObject<UNetworkTestVoiceTalker>(PS);
+				Talker->RegisterComponent();
+				Talker->RegisterWithPlayerState(PS);
+				VoiceTalkers.Add(Talker);
+				Existing = Talker;
+			}
+			if (UNetworkTestVoiceTalker* Talker = Cast<UNetworkTestVoiceTalker>(Existing))
+			{
+				Talker->SetPlaybackVolume(RemoteVoiceVolume);
+			}
+		}
+	}
+}
+
+bool ANetworkTestPlayerController::IsGameMenuOpen() const
+{
+	return GameMenu && GameMenu->IsInViewport();
+}
+
+void ANetworkTestPlayerController::ToggleGameMenu()
+{
+	if (!IsLocalController() || GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->IsLeaving())
+	{
+		return;
+	}
+	if (GameMenu && GameMenu->IsInViewport())
+	{
+		GameMenu->RemoveFromParent();
+		SetInputMode(FInputModeGameOnly());
+		bShowMouseCursor = false;
+		SetIgnoreMoveInput(false);
+		SetIgnoreLookInput(false);
+		const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+		if (GetPawn() && State && State->GetReadiness().bStarted)
+		{
+			GetPawn()->EnableInput(this);
+		}
+		return;
+	}
+	if (!bVoiceActivationEnabled)
+	{
+		NetworkTestStopVoice();
+	}
+	if (!GameMenu)
+	{
+		GameMenu = CreateWidget<UNetworkTestPauseMenu>(this);
+	}
+	GameMenu->AddToViewport(100);
+	FInputModeUIOnly Input;
+	Input.SetWidgetToFocus(GameMenu->TakeWidget());
+	SetInputMode(Input);
+	bShowMouseCursor = true;
+	SetIgnoreMoveInput(true);
+	SetIgnoreLookInput(true);
+	if (GetPawn())
+	{
+		GetPawn()->DisableInput(this);
+		GetPawn()->ConsumeMovementInputVector();
+	}
+}
 
 void ANetworkTestPlayerController::ClientRestart_Implementation(APawn* NewPawn)
 {
@@ -40,7 +132,10 @@ void ANetworkTestPlayerController::RefreshPlayerMovementGate()
 	bPlayerMovementUnlocked = bReady;
 	if (bReady)
 	{
-		PlayerCharacter->EnableInput(this);
+		if (!GameMenu || !GameMenu->IsInViewport())
+		{
+			PlayerCharacter->EnableInput(this);
+		}
 		PlayerCharacter->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	}
 	else
@@ -54,6 +149,7 @@ void ANetworkTestPlayerController::RefreshPlayerMovementGate()
 void ANetworkTestPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
+	InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ThisClass::ToggleGameMenu);
 	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &ThisClass::NetworkTestStartVoice);
 	InputComponent->BindKey(EKeys::V, IE_Released, this, &ThisClass::ReleaseVoiceKey);
 	InputComponent->BindKey(EKeys::B, IE_Pressed, this, &ThisClass::NetworkTestToggleVoiceMode);
@@ -61,7 +157,7 @@ void ANetworkTestPlayerController::SetupInputComponent()
 
 void ANetworkTestPlayerController::NetworkTestStartVoice()
 {
-	if (IsLocalController() && !bVoiceActivationEnabled)
+	if (IsLocalController() && !bVoiceActivationEnabled && !GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->IsLeaving())
 	{
 		// Same OSS voice path as Advanced Sessions Start Networked Voice.
 		// 테스트 코드 작성 필요: 두 Steam 계정의 패키지에서 실제 양방향 송수신을 확인한다.
@@ -86,10 +182,9 @@ void ANetworkTestPlayerController::ReleaseVoiceKey()
 	}
 }
 
-// TODO: 추후에 설정 UI에서 음성채팅 모드를 변경할 수 있도록 하기
 void ANetworkTestPlayerController::NetworkTestToggleVoiceMode()
 {
-	if (!IsLocalController())
+	if (!IsLocalController() || GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->IsLeaving())
 	{
 		return;
 	}
@@ -110,6 +205,8 @@ void ANetworkTestPlayerController::BeginPlay()
 	// server-side remote controller must not be mistaken for a second client.
 	if (IsLocalController())
 	{
+		GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->BindWindowClose();
+		SetVoiceSensitivity(VoiceSensitivity);
 		SetInputMode(FInputModeGameOnly());
 		bShowMouseCursor = false;
 		GetWorldTimerManager().SetTimer(ReportTimer, this,
@@ -128,6 +225,18 @@ void ANetworkTestPlayerController::NetworkTestLeaveSession()
 
 void ANetworkTestPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	for (UNetworkTestVoiceTalker* Talker : VoiceTalkers)
+	{
+		if (IsValid(Talker))
+		{
+			Talker->DestroyComponent();
+		}
+	}
+	VoiceTalkers.Reset();
+	if (GameMenu)
+	{
+		GameMenu->RemoveFromParent();
+	}
 	NetworkTestStopVoice();
 	GetWorldTimerManager().ClearTimer(ReportTimer);
 	Super::EndPlay(EndPlayReason);
@@ -167,6 +276,10 @@ FString ANetworkTestPlayerController::DescribeConnection() const
 
 void ANetworkTestPlayerController::ReportConnection()
 {
+	if (!GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->IsLeaving())
+	{
+		SetRemoteVoiceVolume(RemoteVoiceVolume);
+	}
 	RefreshPlayerMovementGate();
 	if (!bAppliedTestName && PlayerState && GetPawn())
 	{
