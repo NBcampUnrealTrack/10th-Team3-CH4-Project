@@ -13,5 +13,8 @@ public class CH4 : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "OnlineSubsystem" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "OnlineSubsystemUtils" });
 
+		PublicIncludePaths.AddRange(new string[] { "CH4" });
+
+	
 	}
 }
