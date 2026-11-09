@@ -19,6 +19,8 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
 public:
 	bool TryGrab();
 
@@ -28,6 +30,12 @@ public:
 
 	void ExitPipe();
 
+	bool GetbHasPipe() { return bHasPipe; }
+
+protected:
+	UPROPERTY(ReplicatedUsing = OnRep_GrabPipe, BlueprintReadOnly)
+	uint8 bHasPipe : 1;
+
 private:
 	UPROPERTY()
 	class ASOPlayerCharacter* OwnerActor;
@@ -35,4 +43,13 @@ private:
 	UPROPERTY()
 	TObjectPtr<AActor> CurrentPipe;
 	
+protected:
+	UFUNCTION()
+	void OnRep_GrabPipe();
+
+	UFUNCTION(Server, Reliable)
+	void Server_GrabPipe(FVector TargetLoc, AActor* GrabbedPipe);
+
+	UFUNCTION(Server, Reliable)
+	void Server_ExitPipe();
 };

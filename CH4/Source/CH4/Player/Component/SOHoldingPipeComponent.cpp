@@ -5,11 +5,14 @@
 
 #include "Player/Character/SOPlayerCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Net/UnrealNetwork.h"
 
 USOHoldingPipeComponent::USOHoldingPipeComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 	CurrentPipe = nullptr;
+	bHasPipe = false;
+	SetIsReplicatedByDefault(true);
 }
 
 
@@ -18,6 +21,13 @@ void USOHoldingPipeComponent::BeginPlay()
 	Super::BeginPlay();
 
 	OwnerActor = Cast<ASOPlayerCharacter>(GetOwner());
+}
+
+void USOHoldingPipeComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(USOHoldingPipeComponent, bHasPipe);
 }
 
 bool USOHoldingPipeComponent::TryGrab()
@@ -43,23 +53,29 @@ bool USOHoldingPipeComponent::TryGrab()
 		{
 			CurrentPipe = HitReult.GetActor();
 			const float DesiredGap = 40.f;
-			const FVector Loc = OwnerActor->GetActorLocation();
+			FVector Loc = OwnerActor->GetActorLocation();
 			const float CurrentGap = FVector::Dist2D(HitReult.ImpactPoint, Loc);
-			
+			FVector TargetLoc = Loc;
 			if (DesiredGap < CurrentGap)
 			{
 				const FVector OutDir = HitReult.ImpactNormal.GetSafeNormal2D();
-				FVector TargetLoc = HitReult.ImpactPoint + OutDir * DesiredGap;
+				TargetLoc = HitReult.ImpactPoint + OutDir * DesiredGap;
 				TargetLoc.Y = Loc.Y;
 				TargetLoc.Z = Loc.Z;
 				OwnerActor->SetActorLocation(TargetLoc, true);
 			}
 
-			return true;
+			bHasPipe =  true;
+
+			GrabPipe();
+			if (!OwnerActor->HasAuthority())
+			{
+				Server_GrabPipe(TargetLoc, HitReult.GetActor());
+			}
 		}
 	}
 
-	return false;
+	return bHasPipe;
 }
 
 void USOHoldingPipeComponent::GrabPipe()
@@ -94,11 +110,51 @@ bool USOHoldingPipeComponent::IsPipeInFront()
 
 void USOHoldingPipeComponent::ExitPipe()
 {
+	bHasPipe = false;
 	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
 	MoveComp->SetMovementMode(MOVE_Falling);
 
 	OwnerActor->LaunchCharacter(OwnerActor->GetActorForwardVector() * 200.0f + FVector(0.0f, 0.0f, 300.f), true, true);
 	CurrentPipe = nullptr;
+
+	if (!OwnerActor->HasAuthority())
+	{
+		Server_ExitPipe();
+	}
+}
+
+void USOHoldingPipeComponent::OnRep_GrabPipe()
+{
+	if (bHasPipe)
+	{
+		GrabPipe();
+	}
+	else
+	{
+		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	}
+}
+
+void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
+{
+	bHasPipe = false;
+	CurrentPipe = nullptr;
+
+	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
+	MoveComp->SetMovementMode(MOVE_Falling);
+
+	OwnerActor->LaunchCharacter(OwnerActor->GetActorForwardVector() * 200.0f + FVector(0.0f, 0.0f, 300.f), true, true);
+}
+
+void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, AActor* GrabbedPipe)
+{
+	OwnerActor->SetActorLocation(TargetLoc, true);
+
+	bHasPipe = true;
+
+	CurrentPipe = GrabbedPipe;
+
+	GrabPipe();
 }
 
 

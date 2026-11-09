@@ -54,10 +54,10 @@ public:
 	ECurrentPlayerState GetState() { return CharacterState; }
 
 protected:
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USOParkourComponent> ParkourComp;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USOHoldingPipeComponent> HoldingPipeComp;
 
 #pragma region InputSystem
@@ -114,4 +114,8 @@ protected:
 	void ExitPipe();
 
 	bool IsPipeInFront();
+
+
+	UFUNCTION(Server, Reliable)
+	void Server_DoLauch(FVector Velocity);
 };

@@ -118,7 +118,7 @@ void ASOPlayerCharacter::HandleMoveInput(const FInputActionValue& InValue)
 				SOPS->ChangeDrain(15.0f);
 				AddMovementInput(GetActorUpVector(), MovementVetor.X);
 			}
-			if (!HoldingPipeComp->IsPipeInFront())
+			if (!HoldingPipeComp->IsPipeInFront() || !SOPS->GetbCanRun())
 			{
 				HoldingPipeComp->ExitPipe();
 				SOPS->SetbIsClimb(false);
@@ -183,7 +183,12 @@ void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 		if (ParkourComp->GetbIsGrabbed())
 		{
 			ParkourComp->DetachLedge();
-			LaunchCharacter(FVector(0.0f, 0.0f, 550.f), false, true);
+			FVector Velocity = FVector(0.0f, 0.0f, 550.f);
+			LaunchCharacter(Velocity, false, true);
+			if (!HasAuthority())
+			{
+				Server_DoLauch(Velocity);
+			}
 			return;
 		}
 		if (CharacterState == ECurrentPlayerState::HoldingPipe)
@@ -258,7 +263,7 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 				{
 					SOPS->SetbIsClimb(true);
 					StopJumping();
-					HoldingPipeComp->GrabPipe();
+					//HoldingPipeComp->GrabPipe();
 					SetState(ECurrentPlayerState::HoldingPipe);
 					SOPS->StartDrain(1.0f);
 				}
@@ -282,6 +287,11 @@ void ASOPlayerCharacter::HandleStopActionInput(const FInputActionValue& InValue)
 void ASOPlayerCharacter::HandlePickupInput(const FInputActionValue & InValue)
 {
 	UE_LOG(LogTemp, Warning, TEXT("Pickup"));
+}
+
+void ASOPlayerCharacter::Server_DoLauch_Implementation(FVector Velocity)
+{
+	LaunchCharacter(Velocity, false, true);
 }
 
 

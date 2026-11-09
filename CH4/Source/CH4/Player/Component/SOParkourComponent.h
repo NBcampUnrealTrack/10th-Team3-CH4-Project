@@ -25,7 +25,7 @@ private:
 	TObjectPtr<ACharacter> OwnerActor;
 
 	UPROPERTY(ReplicatedUsing = OnRep_InGrabbed, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
-	bool bIsGrabbed;
+	uint8 bIsGrabbed : 1;
 
 	FVector TargetGrabLocation;
 	FRotator TargetGrabRotation;
@@ -48,4 +48,9 @@ private:
 	UFUNCTION()
 	void OnRep_InGrabbed();
 
+	UFUNCTION(Server, Reliable)
+	void Server_Grab(FVector GrabLocation, FRotator GrabRotation);
+
+	UFUNCTION(Server, Reliable)
+	void Server_StopGrab();
 };

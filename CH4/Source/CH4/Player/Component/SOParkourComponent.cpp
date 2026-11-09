@@ -128,6 +128,10 @@ void USOParkourComponent::GrabTrace()
 			bIsGrabbed = true;
 
 			StopGrabTrace();
+			if(!OwnerActor->HasAuthority())
+			{
+				Server_Grab(TargetGrabLocation, TargetGrabRotation);
+			}
 
 			World->GetTimerManager().SetTimer(GrabTransitionTimerHandle, this, &USOParkourComponent::UpdateGrabTransition, 0.01f, true);
 		}
@@ -166,6 +170,11 @@ void USOParkourComponent::DetachLedge()
 
 		World->GetTimerManager().ClearTimer(GrabTransitionTimerHandle);
 
+		if (!OwnerActor->HasAuthority())
+		{
+			Server_StopGrab();
+		}
+
 		StartGrabTrace();
 	}
 }
@@ -181,4 +190,21 @@ void USOParkourComponent::OnRep_InGrabbed()
 	{
 		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	}
+}
+
+void USOParkourComponent::Server_StopGrab_Implementation()
+{
+	OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+
+	bIsGrabbed = false;
+}
+
+void USOParkourComponent::Server_Grab_Implementation(FVector GrabLocation, FRotator GrabRotation)
+{
+	OwnerActor->SetActorLocationAndRotation(GrabLocation, GrabRotation);
+
+	OwnerActor->GetCharacterMovement()->StopMovementImmediately();
+	OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_None);
+
+	bIsGrabbed = true;
 }
