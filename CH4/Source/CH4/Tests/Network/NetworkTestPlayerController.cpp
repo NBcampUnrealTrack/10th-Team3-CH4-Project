@@ -1,5 +1,6 @@
 #include "NetworkTestPlayerController.h"
 
+#include "Components/InputComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
@@ -13,6 +14,94 @@
 #include "NetworkTestSessionSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "TimerManager.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Player/Character/SOPlayerCharacter.h"
+
+void ANetworkTestPlayerController::ClientRestart_Implementation(APawn* NewPawn)
+{
+	Super::ClientRestart_Implementation(NewPawn);
+	RefreshPlayerMovementGate();
+}
+
+void ANetworkTestPlayerController::RefreshPlayerMovementGate()
+{
+	ASOPlayerCharacter* PlayerCharacter = Cast<ASOPlayerCharacter>(GetPawn());
+	if (!IsLocalController() || !PlayerCharacter)
+	{
+		return;
+	}
+	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+	const bool bReady = State && State->GetReadiness().bStarted;
+	if (GatedPawn.Get() == PlayerCharacter && bPlayerMovementUnlocked == bReady)
+	{
+		return;
+	}
+	GatedPawn = PlayerCharacter;
+	bPlayerMovementUnlocked = bReady;
+	if (bReady)
+	{
+		PlayerCharacter->EnableInput(this);
+		PlayerCharacter->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	}
+	else
+	{
+		PlayerCharacter->DisableInput(this);
+		PlayerCharacter->GetCharacterMovement()->DisableMovement();
+	}
+	UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST PlayerMovementGate Enabled=%d Pawn=%s"), bReady, *PlayerCharacter->GetClass()->GetName());
+}
+
+void ANetworkTestPlayerController::SetupInputComponent()
+{
+	Super::SetupInputComponent();
+	InputComponent->BindKey(EKeys::V, IE_Pressed, this, &ThisClass::NetworkTestStartVoice);
+	InputComponent->BindKey(EKeys::V, IE_Released, this, &ThisClass::ReleaseVoiceKey);
+	InputComponent->BindKey(EKeys::B, IE_Pressed, this, &ThisClass::NetworkTestToggleVoiceMode);
+}
+
+void ANetworkTestPlayerController::NetworkTestStartVoice()
+{
+	if (IsLocalController() && !bVoiceActivationEnabled)
+	{
+		// Same OSS voice path as Advanced Sessions Start Networked Voice.
+		// 테스트 코드 작성 필요: 두 Steam 계정의 패키지에서 실제 양방향 송수신을 확인한다.
+		StartTalking();
+	}
+}
+
+void ANetworkTestPlayerController::NetworkTestStopVoice()
+{
+	if (IsLocalController())
+	{
+		bVoiceActivationEnabled = false;
+		StopTalking();
+	}
+}
+
+void ANetworkTestPlayerController::ReleaseVoiceKey()
+{
+	if (!bVoiceActivationEnabled)
+	{
+		NetworkTestStopVoice();
+	}
+}
+
+// TODO: 추후에 설정 UI에서 음성채팅 모드를 변경할 수 있도록 하기
+void ANetworkTestPlayerController::NetworkTestToggleVoiceMode()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+	if (bVoiceActivationEnabled)
+	{
+		NetworkTestStopVoice();
+		return;
+	}
+	bVoiceActivationEnabled = true;
+	// Keep capture enabled so the Windows voice silence detector can gate the audio.
+	StartTalking();
+}
 
 void ANetworkTestPlayerController::BeginPlay()
 {
@@ -32,12 +121,14 @@ void ANetworkTestPlayerController::NetworkTestLeaveSession()
 {
 	if (IsLocalController())
 	{
+		NetworkTestStopVoice();
 		GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->LeaveSession();
 	}
 }
 
 void ANetworkTestPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	NetworkTestStopVoice();
 	GetWorldTimerManager().ClearTimer(ReportTimer);
 	Super::EndPlay(EndPlayReason);
 }
@@ -76,6 +167,7 @@ FString ANetworkTestPlayerController::DescribeConnection() const
 
 void ANetworkTestPlayerController::ReportConnection()
 {
+	RefreshPlayerMovementGate();
 	if (!bAppliedTestName && PlayerState && GetPawn())
 	{
 		// Optional runner identity. SetName uses the engine's owned ServerChangeName
@@ -321,5 +413,9 @@ void ANetworkTestHUD::DrawHUD()
 		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump"), FLinearColor::White, 20, 70);
 		DrawText(PC->DescribeReadiness(), FLinearColor::Yellow, 20, 95);
 		DrawText(PC->GetLastTestAction(), FLinearColor::White, 20, 120);
+		DrawText(PC->IsVoiceActivationEnabled()
+			? TEXT("Voice activation ON | B: return to push-to-talk")
+			: TEXT("Push-to-talk | Hold V: talk | B: enable voice activation"),
+			FLinearColor::White, 20, 145);
 	}
 }

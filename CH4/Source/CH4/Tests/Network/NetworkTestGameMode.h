@@ -8,8 +8,8 @@ class ANetworkTestTarget;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogNetworkTest, Log, All);
 
-// Connection/readiness fixture only. Select on L_NetworkTest, not the production map.
-UCLASS(NotBlueprintable)
+// Connection/readiness fixture. Blueprint variants can select a character test setup.
+UCLASS(Blueprintable)
 class CH4_API ANetworkTestGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
@@ -30,6 +30,11 @@ public:
 		const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
+	virtual void RestartPlayer(AController* NewPlayer) override;
+
+protected:
+	UPROPERTY(EditDefaultsOnly, Category = "Network Test")
+	bool bSpawnTestTargets = true;
 
 private:
 	static constexpr int32 Capacity = 2;

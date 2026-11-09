@@ -2,14 +2,14 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
-#include "GameFramework/PlayerController.h"
+#include "Player/Controller/SOPlayerController.h"
 #include "NetworkTestPlayerController.generated.h"
 
 class ANetworkTestTarget;
 
 // Observes replicated fixture data and acknowledges it through the owned RPC.
 UCLASS(NotBlueprintable)
-class CH4_API ANetworkTestPlayerController : public APlayerController
+class CH4_API ANetworkTestPlayerController : public ASOPlayerController
 {
 	GENERATED_BODY()
 
@@ -20,16 +20,30 @@ public:
 	void NetworkTestActivate();
 	UFUNCTION(Exec)
 	void NetworkTestLeaveSession();
+	UFUNCTION(Exec)
+	void NetworkTestStartVoice();
+	UFUNCTION(Exec)
+	void NetworkTestStopVoice();
+	UFUNCTION(Exec)
+	void NetworkTestToggleVoiceMode();
+	bool IsVoiceActivationEnabled() const { return bVoiceActivationEnabled; }
 	const FString& GetLastTestAction() const
 	{
 		return LastTestAction;
 	}
 
 protected:
+	virtual void ClientRestart_Implementation(APawn* NewPawn) override;
+	virtual void SetupInputComponent() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	void RefreshPlayerMovementGate();
+	TWeakObjectPtr<APawn> GatedPawn;
+	bool bPlayerMovementUnlocked = false;
+	bool bVoiceActivationEnabled = false;
+	void ReleaseVoiceKey();
 	void ReportConnection();
 	void CheckInitialData();
 	void RunAuthorityProbe();

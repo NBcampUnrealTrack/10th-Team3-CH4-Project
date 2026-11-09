@@ -16,7 +16,7 @@ namespace
 {
 	const FName ProjectKey(TEXT("STICK_ON_TEST"));
 	const FString ProjectValue(TEXT("StickOn_NetworkTest_v1"));
-	const FName TestMap(TEXT("/Game/Project/Tests/Network/L_NetworkTest"));
+	const FName TestMap(TEXT("/Game/Stick_On/TestMaps/Player_Test/L_TestPlayer"));
 	const FName MenuMap(TEXT("/Game/Project/Tests/Network/L_NetworkMenu"));
 }
 
