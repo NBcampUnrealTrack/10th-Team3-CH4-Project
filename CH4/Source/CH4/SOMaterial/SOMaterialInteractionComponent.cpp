@@ -11,6 +11,10 @@
 #include "../SOInventory/SOBackpack.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/GameStateBase.h"
+#include "CollisionQueryParams.h"
+#include "Components/PrimitiveComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 
 // Sets default values for this component's properties
 USOMaterialInteractionComponent::USOMaterialInteractionComponent()
@@ -27,58 +31,85 @@ void USOMaterialInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 	DOREPLIFETIME_CONDITION(ThisClass, CarriedMaterial, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(ThisClass, JoinProgress, COND_OwnerOnly);
 	DOREPLIFETIME(ThisClass, SupportedMaterial);
+	DOREPLIFETIME_CONDITION(ThisClass, bSupportReachWarning, COND_OwnerOnly);
 }
 
 void USOMaterialInteractionComponent::RequestGrab()
 {
 	ACharacter* Me = GetOwnerCharacter();
+	const APlayerController* Controller =
+		IsValid(Me) ? Cast<APlayerController>(Me->GetController()) : nullptr;
 
-	if (!Me || CarriedMaterial)
+	if (!Controller || !Controller->IsLocalController())
 	{
 		return;
 	}
 
 	if (SupportedMaterial)
 	{
-		Server_Grab(SupportedMaterial);
+		// 지지 중에는 서버가 기존 잡기 지점을 그대로 사용한다.
+		Server_Grab(SupportedMaterial.Get(), FVector_NetQuantize10(FVector::ZeroVector));
 		return;
 	}
 
-	ASOMaterial* NearestMaterial = nullptr;
-	float NearestDistance = MaxGrabDistance;
-
-	for (TActorIterator<ASOMaterial> It(GetWorld()); It; ++It)
+	if (MaxGrabDistance <= 0.f)
 	{
-		ASOMaterial* Material = *It;
-
-		EMaterialState State = Material->GetState();
-		bool bFree = (State == EMaterialState::Free);
-		bool bMySupport = (State == EMaterialState::Supported && Material->GetLeader() == Me);
-
-		if (!bFree && !bMySupport)
-		{
-			continue;
-		}
-
-		float Distance = FVector::Dist(Me->GetActorLocation(), Material->GetActorLocation());
-
-		if (Distance < NearestDistance)
-		{
-			NearestDistance = Distance;
-			NearestMaterial = Material;
-		}
+		return;
 	}
 
-	if (NearestMaterial)
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+
+	// 최종 사거리는 캐릭터 위치 기준이므로 카메라 오프셋만큼 선을 연장한다.
+	const double TraceLength = static_cast<double>(MaxGrabDistance) +
+		FVector::Dist(ViewLocation, Me->GetActorLocation());
+
+	FHitResult Hit;
+	if (!TraceGrabSurface(
+		ViewLocation, ViewLocation + ViewRotation.Vector() * TraceLength, Hit))
 	{
-		Server_Grab(NearestMaterial);
+		return;
 	}
+
+	ASOMaterial* Material = Cast<ASOMaterial>(Hit.GetActor());
+	if (!IsValid(Material) || Material->GetState() != EMaterialState::Free ||
+		Hit.GetComponent() != Material->GetRootComponent() ||
+		!IsGrabPointInRange(*Me, Hit.ImpactPoint))
+	{
+		return;
+	}
+
+	const FVector LocalPoint =
+		Material->GetActorTransform().InverseTransformPosition(Hit.ImpactPoint);
+	Server_Grab(Material, FVector_NetQuantize10(LocalPoint));
+}
+
+bool USOMaterialInteractionComponent::IsGrabPointInRange(
+	const ACharacter& Character, const FVector& Point) const
+{
+	return MaxGrabDistance > 0.f &&
+		FVector::DistSquared(Character.GetActorLocation(), Point) <
+		FMath::Square(static_cast<double>(MaxGrabDistance));
+}
+
+bool USOMaterialInteractionComponent::TraceGrabSurface(
+	const FVector& Start, const FVector& End, FHitResult& OutHit) const
+{
+	UWorld* World = GetWorld();
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(MaterialGrab), false, GetOwner());
+	return World && World->LineTraceSingleByChannel(
+		OutHit, Start, End, ECC_Visibility, Params);
 }
 
 void USOMaterialInteractionComponent::RequestRelease()
 {
-	if (CarriedMaterial)
+	if (ACharacter* Me = GetOwnerCharacter(); Me && Me->IsLocallyControlled())
 	{
+		GetWorld()->GetTimerManager().ClearTimer(CarryLookTimer);
+		PendingCarryLook = FVector2D::ZeroVector;
+		PendingCarryLookMaterial.Reset();
+
 		Server_Release();
 	}
 }
@@ -90,13 +121,76 @@ void USOMaterialInteractionComponent::ForceRelease()
 
 void USOMaterialInteractionComponent::RequestToggleSupport()
 {
-	if (SupportedMaterial)
+	if (ACharacter* Me = GetOwnerCharacter(); Me && Me->IsLocallyControlled())
 	{
-		Server_EndSupport();
+		GetWorld()->GetTimerManager().ClearTimer(CarryLookTimer);
+		PendingCarryLook = FVector2D::ZeroVector;
+		PendingCarryLookMaterial.Reset();
+
+		Server_ToggleSupport();
 	}
-	else if (CarriedMaterial)
+}
+
+bool USOMaterialInteractionComponent::HandleCarryLookInput(
+	float MouseX, float MouseY, bool bRotateKeyDown)
+{
+	ACharacter* Me = GetOwnerCharacter();
+	ASOMaterial* Material = CarriedMaterial.Get();
+
+	if (!bRotateKeyDown || !Me || !Me->IsLocallyControlled() ||
+		!IsValid(Material) || Material->GetState() != EMaterialState::Carried)
 	{
-		Server_BeginSupport();
+		return false;
+	}
+
+	if (!FMath::IsFinite(MouseX) || !FMath::IsFinite(MouseY) ||
+		(FMath::IsNearlyZero(MouseX) && FMath::IsNearlyZero(MouseY)))
+	{
+		return true;
+	}
+
+	if (PendingCarryLookMaterial.Get() != Material)
+	{
+		PendingCarryLook = FVector2D::ZeroVector;
+		PendingCarryLookMaterial = Material;
+	}
+
+	constexpr float DegreesPerMouseUnit = 0.35f;
+	PendingCarryLook += FVector2D(MouseX, MouseY) * DegreesPerMouseUnit;
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (!Timers.IsTimerActive(CarryLookTimer))
+	{
+		Timers.SetTimer(
+			CarryLookTimer, this,
+			&USOMaterialInteractionComponent::FlushCarryLookInput,
+			1.f / 30.f, false);
+	}
+
+	return true;
+}
+
+void USOMaterialInteractionComponent::FlushCarryLookInput()
+{
+	ASOMaterial* Material = PendingCarryLookMaterial.Get();
+	const FVector2D Look = PendingCarryLook;
+	PendingCarryLook = FVector2D::ZeroVector;
+	PendingCarryLookMaterial.Reset();
+
+	if (IsValid(Material) && Material == CarriedMaterial.Get())
+	{
+		Server_RotateCarry(
+			Material, static_cast<float>(Look.X), static_cast<float>(Look.Y));
+	}
+}
+
+void USOMaterialInteractionComponent::Server_RotateCarry_Implementation(
+	ASOMaterial* Material, float YawDegrees, float PitchDegrees)
+{
+	ACharacter* Me = GetOwnerCharacter();
+	if (Me && IsValid(Material) && Material == CarriedMaterial.Get())
+	{
+		Material->RotateCarryTarget(*Me, YawDegrees, PitchDegrees);
 	}
 }
 
@@ -115,8 +209,36 @@ void USOMaterialInteractionComponent::RequestBeginJoin(USOInventoryComponent* In
 		return;
 	}
 
+	ACharacter* Me = GetOwnerCharacter();
+
+	const APlayerController* Controller =Me ? Cast<APlayerController>(Me->GetController()) : nullptr;
+
+	if (!Controller || !Controller->IsLocalController())
+	{
+		return;
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+
+	FHitResult FaceHit;
+
+	if (!TraceGrabSurface(
+		ViewLocation,
+		ViewLocation + ViewRotation.Vector() * MaxJoinDistance,
+		FaceHit) ||
+		!IsValid(FaceHit.GetComponent()))
+	{
+		OnJoinRejected.Broadcast(EJoinRejectReason::NoSurface);
+		return;
+	}
+
 	bLocalJoinRequested = true;
-	Server_BeginJoin(Target, Inventory, SlotIndex);
+
+	Server_BeginJoin(
+		Target, Inventory, SlotIndex, FaceHit.GetComponent(),
+		FaceHit.ImpactPoint, FaceHit.ImpactNormal);
 }
 
 void USOMaterialInteractionComponent::RequestBeginJoinAuto()
@@ -177,65 +299,105 @@ void USOMaterialInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlay
 	Super::EndPlay(EndPlayReason);
 }
 
-void USOMaterialInteractionComponent::Server_Grab_Implementation(ASOMaterial* Material)
+void USOMaterialInteractionComponent::Server_Grab_Implementation(
+	ASOMaterial* Material, FVector_NetQuantize10 RequestedLocalPoint)
 {
-	TryGrab(Material);
+	const FVector LocalPoint = RequestedLocalPoint;
+	TryGrab(Material, &LocalPoint);
 }
 
 void USOMaterialInteractionComponent::Server_Release_Implementation()
 {
-	ReleaseCarried(false);
+	ReleaseCarried(true);
 }
 
-void USOMaterialInteractionComponent::TryGrab(ASOMaterial* Material)
+void USOMaterialInteractionComponent::TryGrab(
+	ASOMaterial* Material, const FVector* RequestedLocalPoint)
 {
 	ACharacter* Me = GetOwnerCharacter();
-
-	if (!GetOwner()->HasAuthority() || !Me || ! IsValid(Material))
+	if (!IsValid(Me) || !Me->HasAuthority() ||
+		!IsValid(Material) || CarriedMaterial)
 	{
 		return;
 	}
 
-	if (CarriedMaterial)
+	if (SupportedMaterial)
 	{
-		return;
-	}
+		float ReachRatio = 0.f;
+		if (SupportedMaterial.Get() != Material ||
+			Material->GetState() != EMaterialState::Supported ||
+			Material->GetLeader() != Me ||
+			!Material->TryGetSupporReachRatio(Me, MaxSupportMoveDistance, ReachRatio) ||
+			ReachRatio > 1.f)
+		{
+			return;
+		}
 
-	if (SupportedMaterial && SupportedMaterial != Material)
-	{
-		return;
-	}
+		Material->SetState(EMaterialState::Carried, Me);
+		if (Material->GetState() != EMaterialState::Carried ||
+			Material->GetLeader() != Me)
+		{
+			if (Material->HasRider())
+			{
+				Client_SupportResumeBlockedByRider();
+			}
+			return;
+		}
 
-	float Distance = FVector::Dist(Me->GetActorLocation(), Material->GetActorLocation());
-
-	if (Distance > MaxGrabDistance)
-	{
-		return;
-	}
-
-	EMaterialState State = Material->GetState();
-	bool bFree = (State == EMaterialState::Free);
-	bool bMySupport = (State == EMaterialState::Supported && Material->GetLeader() == Me);
-
-	if (!bFree && !bMySupport)
-	{
-		return;
-	}
-
-	Material->SetState(EMaterialState::Carried, Me);
-
-	if (Material->GetState() != EMaterialState::Carried || Material->GetLeader() != Me)
-	{
-		return;
-	}
-
-	CarriedMaterial = Material;
-
-	if (SupportedMaterial == Material)
-	{
+		CarriedMaterial = Material;
 		GetWorld()->GetTimerManager().ClearTimer(SupportCheckTimer);
 		SupportedMaterial = nullptr;
+		SetSupportReachWarning(false);
 		NotifySupportChanged();
+		return;
+	}
+
+	if (!RequestedLocalPoint || RequestedLocalPoint->ContainsNaN() ||
+		Material->GetState() != EMaterialState::Free)
+	{
+		return;
+	}
+
+	const FTransform MaterialTransform = Material->GetActorTransform();
+	const FVector RequestedWorldPoint =
+		MaterialTransform.TransformPosition(*RequestedLocalPoint);
+
+	if (!IsGrabPointInRange(*Me, RequestedWorldPoint))
+	{
+		return;
+	}
+
+	const FVector ViewStart = Me->GetPawnViewLocation();
+	const FVector Direction = (RequestedWorldPoint - ViewStart).GetSafeNormal();
+
+	// 클라이언트 시점과 서버 조준 갱신 사이에 생길 수 있는 차이를 허용한다.
+	constexpr double MinAimDot = 0.7071;
+	constexpr double SurfaceTolerance = 12.0;
+
+	if (Direction.IsNearlyZero() ||
+		FVector::DotProduct(Me->GetBaseAimRotation().Vector(), Direction) < MinAimDot)
+	{
+		return;
+	}
+
+	FHitResult ServerHit;
+	if (!TraceGrabSurface(
+		ViewStart, RequestedWorldPoint + Direction * SurfaceTolerance, ServerHit) ||
+		ServerHit.GetActor() != Material ||
+		ServerHit.GetComponent() != Material->GetRootComponent() ||
+		FVector::DistSquared(ServerHit.ImpactPoint, RequestedWorldPoint) >
+		FMath::Square(SurfaceTolerance) ||
+		!IsGrabPointInRange(*Me, ServerHit.ImpactPoint))
+	{
+		return;
+	}
+
+	const FVector ConfirmedLocalPoint =
+		MaterialTransform.InverseTransformPosition(ServerHit.ImpactPoint);
+
+	if (Material->TryBeginCarryAt(Me, ConfirmedLocalPoint))
+	{
+		CarriedMaterial = Material;
 	}
 }
 
@@ -256,13 +418,39 @@ void USOMaterialInteractionComponent::ReleaseCarried(bool bForced)
 	}
 }
 
-void USOMaterialInteractionComponent::Server_BeginSupport_Implementation()
+void USOMaterialInteractionComponent::Server_ToggleSupport_Implementation()
 {
-	BeginSupport();
+	if (SupportedMaterial)
+	{
+		TryResumeFromSupport();
+	}
+	else if (CarriedMaterial)
+	{
+		BeginSupport();
+	}
 }
 
-void USOMaterialInteractionComponent::Server_EndSupport_Implementation()
+void USOMaterialInteractionComponent::TryResumeFromSupport()
 {
+	ASOMaterial* Material = SupportedMaterial.Get();
+
+	if (!IsValid(Material) || Material->GetState() != EMaterialState::Supported || Material->GetLeader() != GetOwnerCharacter())
+	{
+		return;
+	}
+
+	if (Material->GetJointCount() == 0)
+	{
+		TryGrab(Material);
+		return;
+	}
+
+	if (Material->HasRider())
+	{
+		Client_SupportResumeBlockedByRider();
+		return;
+	}
+
 	EndSupport();
 }
 
@@ -274,44 +462,47 @@ ACharacter* USOMaterialInteractionComponent::GetOwnerCharacter() const
 void USOMaterialInteractionComponent::BeginSupport()
 {
 	ACharacter* Me = GetOwnerCharacter();
-
-	if (!GetOwner()->HasAuthority() || !Me || SupportedMaterial)
-	{
-		return;
-	}
-
 	ASOMaterial* Material = CarriedMaterial.Get();
+	float ReachRatio = 0.f;
 
-	if (!IsValid(Material) || !Material->BeginSupport(Me))
+	if (!IsValid(Me) || !Me->HasAuthority() || SupportedMaterial ||
+		!IsValid(Material) ||
+		!Material->TryGetSupporReachRatio(
+			Me, MaxSupportMoveDistance, ReachRatio) ||
+		ReachRatio > 1.f || !Material->BeginSupport(Me))
 	{
 		return;
 	}
 
 	CarriedMaterial = nullptr;
 	SupportedMaterial = Material;
-	SupportStartLocation = Me->GetActorLocation();
 
 	GetWorld()->GetTimerManager().SetTimer(
 		SupportCheckTimer,
 		this,
 		&ThisClass::CheckSupportMove,
-		SupportCheckInterval,
-		true
-	);
+		FMath::Max(SupportCheckInterval, 0.05f),
+		true);
 
 	NotifySupportChanged();
+
+	SetSupportReachWarning(ReachRatio >= SupportReachWarningRatio);
 }
 
 void USOMaterialInteractionComponent::EndSupport()
 {
-	if (!GetWorld() || !GetOwner()->HasAuthority() || !SupportedMaterial)
+	UWorld* World = GetWorld();
+	AActor* Owner = GetOwner();
+
+	if (!World || !Owner || !Owner->HasAuthority())
 	{
 		return;
 	}
 
-	GetWorld()->GetTimerManager().ClearTimer(SupportCheckTimer);
+	World->GetTimerManager().ClearTimer(SupportCheckTimer);
 
 	ASOMaterial* Material = SupportedMaterial.Get();
+	const bool bHadSupport = Material != nullptr;
 
 	if (IsValid(Material))
 	{
@@ -319,24 +510,31 @@ void USOMaterialInteractionComponent::EndSupport()
 	}
 
 	SupportedMaterial = nullptr;
-	NotifySupportChanged();
+	SetSupportReachWarning(false);
+
+	if (bHadSupport)
+	{
+		NotifySupportChanged();
+	}
 }
 
 void USOMaterialInteractionComponent::CheckSupportMove()
 {
 	ACharacter* Me = GetOwnerCharacter();
 	ASOMaterial* Material = SupportedMaterial.Get();
+	float ReachRatio = 0.f;
 
-	if (!Me || !IsValid(Material) || Material->GetState() != EMaterialState::Supported || Material->GetLeader() != Me)
+	if (!IsValid(Me) || !IsValid(Material) || Material->GetState() != EMaterialState::Supported || Material->GetLeader() != Me
+		|| !Material->TryGetSupporReachRatio(Me, MaxSupportMoveDistance, ReachRatio) || ReachRatio > 1.f
+		)
 	{
 		EndSupport();
 		return;
 	}
 
-	if (FVector::DistSquared(Me->GetActorLocation(), SupportStartLocation) > FMath::Square(MaxSupportMoveDistance))
-	{
-		EndSupport();
-	}
+	const float Threshold = bSupportReachWarning ? FMath::Max(0.f, SupportReachWarningRatio - 0.05f) : SupportReachWarningRatio;
+
+	SetSupportReachWarning(ReachRatio >= Threshold);
 }
 
 void USOMaterialInteractionComponent::NotifySupportChanged()
@@ -344,14 +542,41 @@ void USOMaterialInteractionComponent::NotifySupportChanged()
 	OnSupportChanged.Broadcast(SupportedMaterial != nullptr);
 }
 
+void USOMaterialInteractionComponent::OnRep_SupportReachWarning()
+{
+	OnSupportReachWarningChanged.Broadcast(bSupportReachWarning);
+}
+
+void USOMaterialInteractionComponent::Client_SupportResumeBlockedByRider_Implementation()
+{
+	OnSupportResumeBlockedByRider.Broadcast();
+}
+
+void USOMaterialInteractionComponent::SetSupportReachWarning(bool bNewWarning)
+{
+	if (bSupportReachWarning == bNewWarning)
+	{
+		return;
+	}
+
+	bSupportReachWarning = bNewWarning;
+
+	if (ACharacter* Me = GetOwnerCharacter(); Me && Me->IsLocallyControlled())
+	{
+		OnRep_SupportedMaterial();
+	}
+}
+
 void USOMaterialInteractionComponent::OnRep_SupportedMaterial()
 {
 	NotifySupportChanged();
 }
 
-void USOMaterialInteractionComponent::Server_BeginJoin_Implementation(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex)
+void USOMaterialInteractionComponent::Server_BeginJoin_Implementation(
+	ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex,
+	UPrimitiveComponent* Surface, FVector AimPoint, FVector AimNormal)
 {
-	BeginJoin(Material, Inventory, SlotIndex);
+	BeginJoin(Material, Inventory, SlotIndex, Surface, AimPoint, AimNormal);
 }
 
 void USOMaterialInteractionComponent::Server_CompleteJoin_Implementation()
@@ -370,7 +595,9 @@ void USOMaterialInteractionComponent::Client_JoinRejected_Implementation(EJoinRe
 	OnJoinRejected.Broadcast(Reason);
 }
 
-void USOMaterialInteractionComponent::BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex)
+void USOMaterialInteractionComponent::BeginJoin(
+	ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex,
+	UPrimitiveComponent* Surface, const FVector& AimPoint, const FVector& AimNormal)
 {
 	ACharacter* Me = GetOwnerCharacter();
 	APlayerState* MyState = GetOwnerPlayerState();
@@ -387,7 +614,9 @@ void USOMaterialInteractionComponent::BeginJoin(ASOMaterial* Material, USOInvent
 		return;
 	}
 
-	if (!IsValid(Material) || Material->GetState() != EMaterialState::Supported)
+	if(!IsValid(Material) || Material->GetJointCount() != 0 ||
+		(Material->GetState() != EMaterialState::Free &&
+			Material->GetState() != EMaterialState::Supported))
 	{
 		RejectJoin(EJoinRejectReason::NotSupported);
 		return;
@@ -416,7 +645,29 @@ void USOMaterialInteractionComponent::BeginJoin(ASOMaterial* Material, USOInvent
 
 	const int32 EndIndex = FindJoinEnd(Material);
 
-	if (EndIndex == INDEX_NONE)
+	if (EndIndex == INDEX_NONE || !IsValid(Surface) ||
+		AimPoint.ContainsNaN() || AimNormal.ContainsNaN())
+	{
+		RejectJoin(EJoinRejectReason::NoSurface);
+		return;
+	}
+
+	constexpr double AimTolerance = 12.0;
+	const FVector ViewStart = Me->GetPawnViewLocation();
+	const FVector Direction = (AimPoint - ViewStart).GetSafeNormal();
+
+	FHitResult ServerFace;
+	if (Direction.IsNearlyZero() ||
+		FVector::DistSquared(ViewStart, AimPoint) >
+		FMath::Square(static_cast<double>(MaxJoinDistance) + AimTolerance) ||
+		FVector::DotProduct(Me->GetBaseAimRotation().Vector(), Direction) < 0.7071 ||
+		!TraceGrabSurface(ViewStart, AimPoint + Direction * AimTolerance, ServerFace) ||
+		ServerFace.GetComponent() != Surface ||
+		FVector::DistSquared(ServerFace.ImpactPoint, AimPoint) >
+		FMath::Square(AimTolerance) ||
+		FVector::DotProduct(ServerFace.ImpactNormal, AimNormal.GetSafeNormal()) < 0.98 ||
+		!Material->IsStaticJointFaceInContact(
+			EndIndex, Surface, ServerFace.ImpactPoint, ServerFace.ImpactNormal, 5.0))
 	{
 		RejectJoin(EJoinRejectReason::NoSurface);
 		return;
@@ -432,11 +683,19 @@ void USOMaterialInteractionComponent::BeginJoin(ASOMaterial* Material, USOInvent
 	JoinInventory = Inventory;
 	JoinSlotIndex = SlotIndex;
 	JoinEndIndex = EndIndex;
+	JoinSurface = Surface;
+	JoinFacePoint = ServerFace.ImpactPoint;
+	JoinFaceNormal = ServerFace.ImpactNormal;
 	JoinStartTime = GetWorld()->GetTimeSeconds();
 
 	const AGameStateBase* GameState = GetWorld()->GetGameState();
 	JoinProgress.HoldTime = ItemData->JoinHoldTime;
 	JoinProgress.StartServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : JoinStartTime;
+
+	GetWorld()->GetTimerManager().SetTimer(
+		JoinContactTimer, this,
+		&USOMaterialInteractionComponent::CheckActiveJoinContact,
+		0.05f, true);
 
 	NotifyJoinProgressChanged();
 }
@@ -448,59 +707,68 @@ void USOMaterialInteractionComponent::CompleteJoin()
 		return;
 	}
 
-	ACharacter* Me = GetOwnerCharacter();
-	APlayerState* MyState = GetOwnerPlayerState();
-	ASOMaterial* Material = JoinMaterial.Get();
-	USOInventoryComponent* Inventory = JoinInventory.Get();
-
-	const double Elapsed = GetWorld()->GetTimeSeconds() - JoinStartTime;
-
-	if (Elapsed + JoinTimeTolerance < JoinProgress.HoldTime)
+	if (GetWorld()->GetTimeSeconds() - JoinStartTime + JoinTimeTolerance <
+		JoinProgress.HoldTime)
 	{
 		RejectJoin(EJoinRejectReason::TooEarly);
 		ClearJoin();
 		return;
 	}
 
-	const FInventorySlot* Slot = Inventory->GetSlot(JoinSlotIndex);
-	const bool bSlotOk = Slot && Slot->LockType == EInventoryLockType::Work && Slot->LockOwner == MyState;
+	USOInventoryComponent* Inventory = JoinInventory.Get();
+	USOInventoryComponent* MyInventory = GetOwnerInventory();
+	ASOMaterial* Material = JoinMaterial.Get();
+	const APlayerState* MyState = GetOwnerPlayerState();
 
-	if (!Me || !IsValid(Material) || Material->GetState() != EMaterialState::Supported || !bSlotOk)
+	const FInventorySlot* Slot = Inventory->GetSlot(JoinSlotIndex);
+	const bool bSlotOk = MyState && Slot && Slot->LockType == EInventoryLockType::Work && Slot->LockOwner == MyState;
+
+	if (!MyInventory || !MyInventory->CanAccessInventory(Inventory) ||
+		!bSlotOk || !IsActiveJoinContactValid())
 	{
 		RejectJoin(EJoinRejectReason::Interrupted);
 		ClearJoin();
 		return;
 	}
 
-	FVector EndLocation;
-	UPrimitiveComponent* Surface = nullptr;
-
-	const bool bEndOk = !Material->HasJoinAtEnd(JoinEndIndex) &&
-		Material->GetEndLocation(JoinEndIndex, EndLocation) &&
-		FVector::Dist(Me->GetActorLocation(), EndLocation) <= MaxJoinDistance &&
-		Material->FindJointSurface(JoinEndIndex, Surface);
-
-	if (!bEndOk)
-	{
-		RejectJoin(EJoinRejectReason::NoSurface);
-		ClearJoin();
-		return;
-	}
-
 	const FName ItemID = Slot->ItemID;
 	const FSOItemData* ItemData = Inventory->FindItemData(ItemID);
-
-	if (!ItemData || !Inventory->ConsumeForJoint(JoinSlotIndex))
+	const int32 SlotIndex = JoinSlotIndex;
+	if (!ItemData || !Inventory->CanConsumeForJoint(SlotIndex))
 	{
 		RejectJoin(EJoinRejectReason::NotEnough);
 		ClearJoin();
 		return;
 	}
 
-	Material->AddJoint(JoinEndIndex, ItemID, ItemData->JointMaxDurability, ItemData->bUnbreakable, Surface);
+	ACharacter* Supporter = Material->GetState() == EMaterialState::Supported ? Material->GetLeader() : nullptr;
+
+	const bool bCommitted = Material->TryCommitStaticJoint(
+		JoinEndIndex, ItemID, ItemData->JointMaxDurability, ItemData->bUnbreakable,
+		JoinSurface.Get(), JoinFacePoint, JoinFaceNormal,
+		[Inventory, SlotIndex]()
+		{
+			return Inventory->ConsumeForJoint(SlotIndex);
+		});
+
+	if (!bCommitted)
+	{
+		RejectJoin(EJoinRejectReason::Interrupted);
+		ClearJoin();
+		return;
+	}
+
+	if (IsValid(Supporter))
+	{
+		USOMaterialInteractionComponent* SupportInteraction = Supporter->FindComponentByClass<USOMaterialInteractionComponent>();
+		if (SupportInteraction && SupportInteraction->SupportedMaterial.Get() == Material)
+		{
+			SupportInteraction->EndSupport();
+		}
+	}
+
 	ClearJoin();
 }
-
 void USOMaterialInteractionComponent::CancelJoin()
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || !JoinInventory.IsValid())
@@ -513,6 +781,11 @@ void USOMaterialInteractionComponent::CancelJoin()
 
 void USOMaterialInteractionComponent::ClearJoin()
 {
+	GetWorld()->GetTimerManager().ClearTimer(JoinContactTimer);
+	JoinSurface.Reset();
+	JoinFacePoint = FVector::ZeroVector;
+	JoinFaceNormal = FVector::ZeroVector;
+
 	if (USOInventoryComponent* Inventory = JoinInventory.Get())
 	{
 		Inventory->UnlockSlot(JoinSlotIndex, GetOwnerPlayerState());
@@ -540,77 +813,105 @@ void USOMaterialInteractionComponent::NotifyJoinProgressChanged()
 
 ASOMaterial* USOMaterialInteractionComponent::FindJoinTarget() const
 {
-	ACharacter* Me = GetOwnerCharacter();
+	const ACharacter* Me = GetOwnerCharacter();
 
-	if (!Me)
+	const USceneComponent* Hand = Me ? Me->FindComponentByTag<USceneComponent>(TEXT("GrabPoint")) : nullptr;
+	if (!Hand || MaxJoinDistance <= 0.f)
 	{
 		return nullptr;
 	}
 
 	ASOMaterial* Nearest = nullptr;
-	float NearestDistance = MaxJoinDistance;
+
+	double BestDistance = FMath::Square(static_cast<double>(MaxJoinDistance));
 
 	for (TActorIterator<ASOMaterial> It(GetWorld()); It; ++It)
 	{
 		ASOMaterial* Material = *It;
-
-		if (Material->GetState() != EMaterialState::Supported)
+		if (Material->GetJointCount() != 0 ||
+			(Material->GetState() != EMaterialState::Free &&
+				Material->GetState() != EMaterialState::Supported))
 		{
 			continue;
 		}
 
 		for (int32 EndIndex = 0; EndIndex < 2; ++EndIndex)
 		{
-			FVector EndLocation;
-
-			if (!Material->GetEndLocation(EndIndex, EndLocation))
+			FVector End;
+			if (Material->GetEndLocation(EndIndex, End))
 			{
-				continue;
-			}
-
-			float Distance = FVector::Dist(Me->GetActorLocation(), EndLocation);
-
-			if (Distance < NearestDistance)
-			{
-				NearestDistance = Distance;
-				Nearest = Material;
+				const double Distance = FVector::DistSquared(
+					Hand->GetComponentLocation(), End);
+				if (Distance < BestDistance)
+				{
+					BestDistance = Distance;
+					Nearest = Material;
+				}
 			}
 		}
 	}
+
 	return Nearest;
 }
 
 int32 USOMaterialInteractionComponent::FindJoinEnd(ASOMaterial* Material) const
 {
-	ACharacter* Me = GetOwnerCharacter();
-
-	if (!Me || !IsValid(Material))
+	const ACharacter* Me = GetOwnerCharacter();
+	const USceneComponent* Hand = Me ? Me->FindComponentByTag<USceneComponent>(TEXT("GrabPoint")) : nullptr;
+	if (!Hand || !IsValid(Material) || MaxJoinDistance <= 0.f)
 	{
 		return INDEX_NONE;
 	}
 
 	int32 BestEnd = INDEX_NONE;
-	float BestDistance = MaxJoinDistance;
+
+	double BestDistance = FMath::Square(static_cast<double>(MaxJoinDistance));
 
 	for (int32 EndIndex = 0; EndIndex < 2; ++EndIndex)
 	{
-		FVector EndLocation;
-		UPrimitiveComponent* Surface = nullptr;
-
-		if (Material->HasJoinAtEnd(EndIndex) || !Material->GetEndLocation(EndIndex, EndLocation))
+		FVector End;
+		if (Material->GetEndLocation(EndIndex, End))
 		{
-			continue;
-		}
-
-		float Distance = FVector::Dist(Me->GetActorLocation(), EndLocation);
-
-		if (Distance <= BestDistance && Material ->FindJointSurface(EndIndex, Surface))
-		{
-			BestDistance = Distance;
-			BestEnd = EndIndex;
+			const double Distance = FVector::DistSquared(
+				Hand->GetComponentLocation(), End);
+			if (Distance < BestDistance)
+			{
+				BestDistance = Distance;
+				BestEnd = EndIndex;
+			}
 		}
 	}
+
 	return BestEnd;
+}
+
+bool USOMaterialInteractionComponent::IsActiveJoinContactValid() const
+{
+	const ACharacter* Me = GetOwnerCharacter();
+
+	const USceneComponent* Hand = Me ? Me->FindComponentByTag<USceneComponent>(TEXT("GrabPoint")) : nullptr;
+	ASOMaterial* Material = JoinMaterial.Get();
+
+	FVector End;
+
+	return Hand && IsValid(Material) && MaxJoinDistance > 0.f &&
+		Material->GetJointCount() == 0 &&
+		(Material->GetState() == EMaterialState::Free ||
+			Material->GetState() == EMaterialState::Supported) &&
+		Material->GetEndLocation(JoinEndIndex, End) &&
+		FVector::DistSquared(Hand->GetComponentLocation(), End) <
+		FMath::Square(static_cast<double>(MaxJoinDistance)) &&
+		Material->IsStaticJointFaceInContact(
+			JoinEndIndex, JoinSurface.Get(), JoinFacePoint, JoinFaceNormal, 7.0);
+}
+
+void USOMaterialInteractionComponent::CheckActiveJoinContact()
+{
+	if (!IsActiveJoinContactValid())
+	{
+		RejectJoin(EJoinRejectReason::Interrupted);
+		ClearJoin();
+	}
 }
 
 bool USOMaterialInteractionComponent::FindJointItemSlot(USOInventoryComponent*& OutInventory, int32& OutSlotIndex) const
