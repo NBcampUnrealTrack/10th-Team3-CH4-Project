@@ -6,6 +6,9 @@
 #include "GameFramework/Character.h"
 #include "InputActionValue.h"
 #include "Player/State/SOPlayerState.h"
+#include "Player/Component/SOParkourComponent.h"
+#include "Player/Component/SOHoldingPipeComponent.h"
+
 #include "SOPlayerCharacter.generated.h"
 
 class UInputAction;
@@ -49,6 +52,13 @@ public:
 	void SetState(ECurrentPlayerState Temp);
 
 	ECurrentPlayerState GetState() { return CharacterState; }
+
+protected:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component")
+	TObjectPtr<USOParkourComponent> ParkourComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component")
+	TObjectPtr<USOHoldingPipeComponent> HoldingPipeComp;
 
 #pragma region InputSystem
 #pragma region InputAction
@@ -104,28 +114,4 @@ protected:
 	void ExitPipe();
 
 	bool IsPipeInFront();
-
-#pragma region LedgeGrab
-private:
-	UPROPERTY(BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
-	bool bIsGrabbed;
-
-	FVector TargetGrabLocation;
-	FRotator TargetGrabRotation;
-
-	FTimerHandle GrabTraceTimerHandle;
-	FTimerHandle GrabTransitionTimerHandle;
-
-private:
-	void StartGrabTrace();
-
-	void StopGrabTrace();
-
-	void GrabTrace();
-
-	void UpdateGrabTransition();
-
-	void DetachLedge();
-#pragma endregion
-
 };
