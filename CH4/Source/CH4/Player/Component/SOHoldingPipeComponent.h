@@ -1,0 +1,55 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "SOHoldingPipeComponent.generated.h"
+
+
+UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
+class CH4_API USOHoldingPipeComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:	
+	// Sets default values for this component's properties
+	USOHoldingPipeComponent();
+
+protected:
+	virtual void BeginPlay() override;
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+public:
+	bool TryGrab();
+
+	void GrabPipe();
+
+	bool IsPipeInFront();
+
+	void ExitPipe();
+
+	bool GetbHasPipe() { return bHasPipe; }
+
+protected:
+	UPROPERTY(ReplicatedUsing = OnRep_GrabPipe, BlueprintReadOnly)
+	uint8 bHasPipe : 1;
+
+private:
+	UPROPERTY()
+	class ASOPlayerCharacter* OwnerActor;
+
+	UPROPERTY()
+	TObjectPtr<AActor> CurrentPipe;
+	
+protected:
+	UFUNCTION()
+	void OnRep_GrabPipe();
+
+	UFUNCTION(Server, Reliable)
+	void Server_GrabPipe(FVector TargetLoc, AActor* GrabbedPipe);
+
+	UFUNCTION(Server, Reliable)
+	void Server_ExitPipe();
+};
