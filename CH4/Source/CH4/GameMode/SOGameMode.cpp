@@ -7,6 +7,167 @@
 #include "GameMode/SOMatchState.h"
 #include "Resource/SOResourceSpawnerComponent.h"
 #include "SOLogChannels.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+
+int32 ASOGameMode::GetRequiredPlayers() const
+{
+	const FSOLevelBalanceRow* Row = GetBalance();
+	return Row ? FMath::Max(1, Row->RequiredPlayerCount) : 2;
+}
+
+int32 ASOGameMode::CountParticipants(const AController* Excluded) const
+{
+	int32 Count = 0;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (IsValid(It->Get()) && It->Get() != Excluded)
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+FString ASOGameMode::CheckNetworkAdmission(const FString& Options) const
+{
+	if (!bRequireClientReadiness)
+	{
+		return FString();
+	}
+	if (HasMatchStarted() || CountParticipants() >= GetRequiredPlayers())
+	{
+		return TEXT("NetworkTestServerFull");
+	}
+	if (UGameplayStatics::ParseOption(Options, TEXT("SpectatorOnly")) == TEXT("1"))
+	{
+		return TEXT("MatchSpectatorsNotSupported");
+	}
+	return FString();
+}
+
+void ASOGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+	if (ErrorMessage.IsEmpty())
+	{
+		ErrorMessage = CheckNetworkAdmission(Options);
+	}
+}
+
+APlayerController* ASOGameMode::Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal,
+	const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	ErrorMessage = CheckNetworkAdmission(Options);
+	if (!ErrorMessage.IsEmpty())
+	{
+		return nullptr;
+	}
+	return Super::Login(NewPlayer, InRemoteRole, Portal, Options, UniqueId, ErrorMessage);
+}
+
+void ASOGameMode::InvalidateClientReadiness(const AController* Excluded)
+{
+	if (!bRequireClientReadiness || HasMatchStarted() || !GetSOGameState())
+	{
+		return;
+	}
+	ReadyClients.Reset();
+	FSOMatchReadiness Value = GetSOGameState()->GetReadiness();
+	++Value.Generation;
+	Value.RequiredPlayers = GetRequiredPlayers();
+	Value.Players = CountParticipants(Excluded);
+	Value.ReadyPlayers = 0;
+	GetSOGameState()->SetReadiness(Value);
+}
+
+void ASOGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	Super::PostLogin(NewPlayer);
+	InvalidateClientReadiness();
+}
+
+void ASOGameMode::Logout(AController* Exiting)
+{
+	Super::Logout(Exiting);
+	InvalidateClientReadiness(Exiting);
+}
+
+void ASOGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
+{
+	if (bRequireClientReadiness && GetMatchState() == MatchState::WaitingToStart && !MustSpectate(NewPlayer))
+	{
+		RestartPlayer(NewPlayer);
+		return;
+	}
+	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+}
+
+void ASOGameMode::RestartPlayer(AController* NewPlayer)
+{
+	Super::RestartPlayer(NewPlayer);
+	if (bRequireClientReadiness && !HasMatchStarted())
+	{
+		InvalidateClientReadiness();
+		if (ACharacter* Character = Cast<ACharacter>(NewPlayer ? NewPlayer->GetPawn() : nullptr))
+		{
+			Character->GetCharacterMovement()->DisableMovement();
+		}
+	}
+}
+
+bool ASOGameMode::AreClientsReady() const
+{
+	if (CountParticipants() != GetRequiredPlayers())
+	{
+		return false;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		const TWeakObjectPtr<APawn>* ReadyPawn = ReadyClients.Find(PC);
+		if (!IsValid(PC) || !ReadyPawn || !ReadyPawn->IsValid() || ReadyPawn->Get() != PC->GetPawn()
+			|| !PC->PlayerState || PC->PlayerState->IsOnlyASpectator() || PC->PlayerState->IsInactive()
+			|| PC->GetPawn()->GetPlayerState() != PC->PlayerState || PC->PlayerState->GetPawn() != PC->GetPawn())
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void ASOGameMode::ConfirmClientReady(APlayerController* Requester, int32 MatchId, int32 Generation, APawn* ObservedPawn)
+{
+	ASOGameState* State = GetSOGameState();
+	if (!bRequireClientReadiness || !State || GetMatchState() != MatchState::WaitingToStart
+		|| MatchId != GetMatchId() || MatchId <= 0 || Generation != State->GetReadiness().Generation
+		|| !IsValid(Requester) || !IsValid(ObservedPawn) || Requester->GetPawn() != ObservedPawn
+		|| ObservedPawn->GetController() != Requester || ObservedPawn->GetOwner() != Requester
+		|| !Requester->PlayerState || Requester->PlayerState->IsOnlyASpectator()
+		|| Requester->PlayerState->IsInactive() || Requester->PlayerState->GetOwner() != Requester
+		|| Requester->PlayerState->GetPawn() != ObservedPawn || ObservedPawn->GetPlayerState() != Requester->PlayerState
+		|| !State->PlayerArray.Contains(Requester->PlayerState))
+	{
+		UE_LOG(LogSOMatch, Log, TEXT("MATCH_READY Rejected Match=%d Generation=%d"), MatchId, Generation);
+		return;
+	}
+	if (ReadyClients.FindRef(Requester).Get() == ObservedPawn)
+	{
+		return;
+	}
+	ReadyClients.Add(Requester, ObservedPawn);
+	FSOMatchReadiness Value = State->GetReadiness();
+	Value.Players = CountParticipants();
+	Value.ReadyPlayers = ReadyClients.Num();
+	State->SetReadiness(Value);
+	UE_LOG(LogSOMatch, Log, TEXT("MATCH_READY Accepted Match=%d Generation=%d Ready=%d/%d"), MatchId, Generation, Value.ReadyPlayers, Value.RequiredPlayers);
+	if (AreClientsReady())
+	{
+		StartMatch();
+	}
+}
 
 ASOGameMode::ASOGameMode()
 {
@@ -19,6 +180,10 @@ ASOGameMode::ASOGameMode()
 
 void ASOGameMode::StartMatch()
 {
+	if (bRequireClientReadiness && (GetMatchState() != MatchState::WaitingToStart || !AreClientsReady()))
+	{
+		return;
+	}
 	if (HasMatchStarted())
 	{
 		UE_LOG(LogSOMatch, Log, TEXT("StartMatch ignored: match %d already started"), GetMatchId());
@@ -218,6 +383,17 @@ void ASOGameMode::HandleMatchIsWaitingToStart()
 	const FSOLevelBalanceRow* BalanceRow = GetBalance();
 	ResourceSpawner->SpawnResources(MatchId, BalanceRow ? BalanceRow->TotalResourceCount : 0);
 	OnResourcesSpawned.Broadcast(ResourceSpawner->GetResources(), MatchId);
+	if (bRequireClientReadiness)
+	{
+		InvalidateClientReadiness();
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APlayerController* PC = It->Get(); PC && !PC->GetPawn() && !MustSpectate(PC))
+			{
+				RestartPlayer(PC);
+			}
+		}
+	}
 
 	UE_LOG(LogSOMatch, Log, TEXT("Match %d waiting"), MatchId);
 }
@@ -225,6 +401,16 @@ void ASOGameMode::HandleMatchIsWaitingToStart()
 void ASOGameMode::HandleMatchHasStarted()
 {
 	Super::HandleMatchHasStarted();
+	if (bRequireClientReadiness)
+	{
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (ACharacter* Character = Cast<ACharacter>(It->Get() ? It->Get()->GetPawn() : nullptr))
+			{
+				Character->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+			}
+		}
+	}
 
 	const int32 MatchId = GetMatchId();
 	const FSOLevelBalanceRow* BalanceRow = GetBalance();

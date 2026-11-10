@@ -99,6 +99,12 @@ runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정�
 
 ## Steam 테스트 메뉴
 
+게임 중 Esc를 누르면 게임 메뉴가 열린다. 온라인 게임 전체는 일시 정지되지 않으며, 자신의 캐릭터 입력만 막는다. 메뉴에서 눌러 말하기/음성 감지를 전환하고 입력 감도(0~100%), 상대 음성 재생 볼륨(0~200%, 0은 음소거)을 조절한다. 감도는 마이크 증폭이 아니라 무음 감지·노이즈 게이트 임계값이며, 높을수록 작은 소리를 전달한다. 현재 설정은 해당 플레이 Controller의 수명 동안 유지하며 디스크 저장은 하지 않는다.
+
+방 나가기는 음성 송신 중지와 talker/패킷 정리 후 Steam 세션 제거 완료를 기다려 메뉴로 복귀한다. 게임 종료와 창 X 버튼도 같은 정리 경로를 사용한다. 제거 실패 또는 15초 시간 초과 시 강제로 종료하지 않고 재시도 메시지를 표시한다. OS 작업 관리자에서 프로세스를 종료하는 경우에는 이 절차를 보장할 수 없다. 호스트가 나가면 참가자는 연결 실패 복구를 통해 메뉴로 돌아간다. 종료 중 새 음성 송신과 중복 종료 요청은 차단한다.
+
+Steam 두 PC 확인 항목: 양방향 V키/음성 감지, 작은 목소리에서 감도 변화, 상대 음량 0/100/200%, 참가자 나가기→재입장, 호스트 나가기→참가자 메뉴 복귀, 게임 종료 버튼 및 X 버튼 종료. 이전 steamclient64 종료 크래시가 해결됐는지는 같은 환경에서 재검증해야 한다.
+
 1. Steam 클라이언트에 로그인한다. 두 PC에서 서로 다른 계정과 동일한 게임 빌드를 사용한다.
 2. `Content/Project/Tests/Network/L_NetworkMenu`를 열고 별도 게임 프로세스로 실행한다. PIE의 여러 창을 인터넷 Steam 검증으로 세지 않는다.
 3. 호스트는 **방 만들기 (2인)**. 성공하면 `L_TestPlayer?listen`으로 이동한다.
@@ -120,15 +126,27 @@ runner는 `-NetworkTestPeer=PeerA/PeerB/Overflow`로 시험 참가자를 지정�
 
 ### 팀원 캐릭터 테스트
 
-`L_TestPlayer`는 `BP_NetworkPlayerTestGameMode`를 사용한다. Pawn은 팀원의 `BP_SOPlayerCharacter`, Controller는 `ASOPlayerController`를 상속한 `NetworkTestPlayerController`, PlayerState는 `SOPlayerState`다. PlayerStart 두 곳을 사용하며 두 명의 초기화 확인이 완료되면 입력과 이동을 허용한다. 기존 `L_NetworkTest`는 독립 회귀 테스트용으로 유지한다.
+`L_TestPlayer`는 현재 `BP_SOGameMode`를 상속한 `BP_NetworkMatchTestGameMode`를 사용한다. Pawn은 팀원의 `BP_SOPlayerCharacter`, Controller는 `NetworkTestPlayerController`, 상태는 실제 `SOGameState`와 `SOMatchPlayerState`다. PlayerStart 두 곳을 사용한다. 기존 `L_NetworkTest`는 독립 회귀 테스트용으로 유지한다.
 
 ```powershell
 ./Scripts/Network/Test-NetworkConnection.ps1 -PlayerCharacter
 ```
 
-이 옵션은 팀원 캐릭터로 접속·소유 관계·정원·입력 매핑 등록·준비 후 이동 허용을 확인한다. 실제 화면에서 걷기·회전·점프를 양쪽에서 확인하는 시험은 별도로 진행한다. 달리기 속도, 스태미너, 등반과 매달리기의 네트워크 처리는 이번 연결 범위에 포함하지 않는다.
+이 옵션은 URL의 GameMode override로 기존 MOCK GameMode를 선택하여 팀원 캐릭터의 접속·소유 관계·정원·입력 매핑 등록을 회귀 검증한다. 실제 화면에서 걷기·회전·점프를 양쪽에서 확인하는 시험은 별도로 진행한다. 달리기 속도, 스태미너, 등반과 매달리기의 네트워크 처리는 이번 연결 범위에 포함하지 않는다.
 
-맵 연결 재설정은 Editor 빌드 후 에디터를 종료하고 `SetupPlayerNetworkTest.py`를 `-run=pythonscript`로 실행한다. 원본 맵 백업은 `Saved/CharacterIntegration/`에 보관한다. 이 스크립트는 테스트 맵의 GameMode를 변경하고 PlayerStart가 하나일 때 두 번째 지점을 추가한다.
+실제 경기 연결 재설정은 Editor 빌드 후 에디터를 종료하고 `SetupMatchNetworkTest.py`를 `-run=pythonscript`로 실행한다. 이전 `SetupPlayerNetworkTest.py`는 MOCK 설정으로 되돌리는 스크립트다.
+
+### 실제 경기 준비 확인
+
+`SOGameMode.bRequireClientReadiness`는 기본적으로 꺼져 있으며 통합 테스트 BP에서만 활성화한다. 준비 확인을 사용할 맵에는 이를 지원하는 PlayerController가 필요하다. 서버는 대기 중 Pawn을 먼저 생성하고 이동을 잠근다. 클라이언트가 참가자 전체의 Pawn/PlayerState 연결을 확인한 후 소유 Controller의 RPC로 자신의 준비를 알린다. 서버는 판 번호·준비 세대·소유 관계를 검증하고 필요한 인원이 모두 준비되면 기존 `StartMatch()`를 한 번 호출한다.
+
+시작 아이템은 기존 `HandleMatchHasStarted()`의 `OnStartingItemsGiven` 알림을 유지한다. 준비 확인은 초기 아이템 지급을 기다리지 않는다. 이 테스트의 지급 로그는 지급 알림 횟수만 검증하며 인벤토리의 실제 수량 지급까지 증명하지 않는다. 자원 배치 실패 시 시작을 막는 기존 TODO도 그대로다.
+
+```powershell
+./Scripts/Network/Test-MatchReadiness.ps1
+```
+
+한 명일 때 대기, 호스트 교체, 잘못된 판/세대/Pawn 거절, 중복 준비 요청, 같은 시작 시각 수신, 이동 해제, 시작 전 이탈과 대체 참가자 접속을 별도 프로세스로 확인한다. 로그와 결과는 `Saved/Automation/MatchReadiness/`에 기록한다. Steam·환경 연출·실제 아이템 지급은 별도 통합 검증 대상이다.
 
 `SetupNetworkTestMenu.py`는 에디터 종료 후 실행한다. 기존 GameInstance BP와 메뉴 맵 액터를 보존하고 메뉴 맵의 GameMode override만 설정한다. 다른 부모를 가진 기존 동명 WBP는 덮어쓰지 않는다.
 

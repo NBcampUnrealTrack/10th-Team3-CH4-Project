@@ -3,6 +3,10 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "Engine/GameViewportClient.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Interfaces/VoiceInterface.h"
+#include "NetworkTestPlayerController.h"
 #include "GameFramework/PlayerController.h"
 #include "Interfaces/OnlineIdentityInterface.h"
 #include "Kismet/GameplayStatics.h"
@@ -29,6 +33,14 @@ void UNetworkTestSessionSubsystem::Initialize(FSubsystemCollectionBase& Collecti
 
 void UNetworkTestSessionSubsystem::Deinitialize()
 {
+	FTSTicker::GetCoreTicker().RemoveTicker(LeaveTicker);
+	if (UGameViewportClient* Viewport = GetGameInstance()->GetGameViewportClient())
+	{
+		if (Viewport->OnWindowCloseRequested().IsBoundToObject(this))
+		{
+			Viewport->OnWindowCloseRequested().Unbind();
+		}
+	}
 	ClearSessionDelegates();
 	if (GEngine)
 	{
@@ -246,21 +258,88 @@ void UNetworkTestSessionSubsystem::OnJoined(FName SessionName, EOnJoinSessionCom
 
 void UNetworkTestSessionSubsystem::LeaveSession()
 {
-	if (DestroyHandle.IsValid())
+	BeginLeave(false);
+}
+
+void UNetworkTestSessionSubsystem::QuitGame()
+{
+	BeginLeave(true);
+}
+
+void UNetworkTestSessionSubsystem::BindWindowClose()
+{
+	if (UGameViewportClient* Viewport = GetGameInstance()->GetGameViewportClient())
+	{
+		Viewport->OnWindowCloseRequested().BindUObject(this, &ThisClass::HandleWindowClose);
+	}
+}
+
+bool UNetworkTestSessionSubsystem::HandleWindowClose()
+{
+	if (ANetworkTestPlayerController* PC = Cast<ANetworkTestPlayerController>(GetGameInstance()->GetFirstLocalPlayerController()))
+	{
+		if (!PC->IsGameMenuOpen())
+		{
+			PC->ToggleGameMenu();
+		}
+	}
+	QuitGame();
+	return false;
+}
+
+bool UNetworkTestSessionSubsystem::CheckLeaveTimeout(float DeltaTime)
+{
+	if (FPlatformTime::Seconds() >= LeaveDeadline)
+	{
+		if (Sessions.IsValid())
+		{
+			Sessions->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
+		}
+		bLeaving = false;
+		SetStatus(TEXT("세션 정리 시간 초과. 방 나가기 또는 종료를 다시 시도하세요."));
+		return false;
+	}
+	return bLeaving;
+}
+
+void UNetworkTestSessionSubsystem::BeginLeave(bool bQuit)
+{
+	if (bLeaving)
 	{
 		return;
 	}
 	// Permit leaving after travel, but never interrupt an in-flight create/search/join callback.
 	if (CreateHandle.IsValid() || StartHandle.IsValid() || FindHandle.IsValid() || JoinHandle.IsValid())
 	{
+		SetStatus(TEXT("온라인 요청 처리 중입니다. 완료 후 다시 종료하세요."), true);
 		return;
+	}
+	bLeaving = true;
+	bQuitAfterLeave = bQuit;
+	if (ANetworkTestPlayerController* PC = Cast<ANetworkTestPlayerController>(GetGameInstance()->GetFirstLocalPlayerController()))
+	{
+		PC->NetworkTestStopVoice();
+	}
+	if (IOnlineSubsystem* Online = Online::GetSubsystem(GetWorld()))
+	{
+		Sessions = Online->GetSessionInterface();
+		if (IOnlineVoicePtr Voice = Online->GetVoiceInterface())
+		{
+			Voice->StopNetworkedVoice(0);
+			Voice->UnregisterLocalTalker(0);
+			Voice->RemoveAllRemoteTalkers();
+			Voice->ClearVoicePackets();
+		}
 	}
 	if (!Sessions.IsValid() || !Sessions->GetNamedSession(NAME_GameSession))
 	{
-		SetStatus(TEXT("정리할 세션이 없습니다."));
+		FinishLeave();
 		return;
 	}
 	SetStatus(TEXT("세션 정리 중..."), true);
+	LeaveDeadline = FPlatformTime::Seconds() + 15.0;
+	FTSTicker::GetCoreTicker().RemoveTicker(LeaveTicker);
+	LeaveTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &ThisClass::CheckLeaveTimeout));
 	DestroyHandle = Sessions->AddOnDestroySessionCompleteDelegate_Handle(
 		FOnDestroySessionCompleteDelegate::CreateUObject(this, &ThisClass::OnDestroyed));
 	if (!Sessions->DestroySession(NAME_GameSession) && DestroyHandle.IsValid())
@@ -271,21 +350,36 @@ void UNetworkTestSessionSubsystem::LeaveSession()
 
 void UNetworkTestSessionSubsystem::OnDestroyed(FName SessionName, bool bSuccess)
 {
+	FTSTicker::GetCoreTicker().RemoveTicker(LeaveTicker);
 	Sessions->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
 	if (!bSuccess)
 	{
+		bLeaving = false;
 		SetStatus(TEXT("세션 정리 실패. 다시 시도하거나 게임을 재실행하세요."));
 		return;
 	}
+	FinishLeave();
+}
+
+void UNetworkTestSessionSubsystem::FinishLeave()
+{
+	bLeaving = false;
 	Results.Reset();
 	SetStatus(RecoveryError.IsEmpty() ? TEXT("세션 정리 완료.") : RecoveryError);
 	RecoveryError.Reset();
-	UGameplayStatics::OpenLevel(this, MenuMap);
+	if (bQuitAfterLeave)
+	{
+		UKismetSystemLibrary::QuitGame(this, GetGameInstance()->GetFirstLocalPlayerController(), EQuitPreference::Quit, false);
+	}
+	else
+	{
+		UGameplayStatics::OpenLevel(this, MenuMap);
+	}
 }
 
 void UNetworkTestSessionSubsystem::RecoverFromFailure(const FString& Error)
 {
-	if (DestroyHandle.IsValid())
+	if (bLeaving || IsEngineExitRequested())
 	{
 		return;
 	}
@@ -298,6 +392,7 @@ void UNetworkTestSessionSubsystem::RecoverFromFailure(const FString& Error)
 	else
 	{
 		SetStatus(Error);
+		UGameplayStatics::OpenLevel(this, MenuMap);
 	}
 }
 
