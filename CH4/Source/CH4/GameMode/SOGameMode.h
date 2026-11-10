@@ -24,6 +24,13 @@ public:
 	ASOGameMode();
 
 	virtual void StartMatch() override;
+	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void Logout(AController* Exiting) override;
+	virtual void RestartPlayer(AController* NewPlayer) override;
+	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
+	virtual APlayerController* Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal,
+		const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
+	void ConfirmClientReady(APlayerController* Requester, int32 MatchId, int32 Generation, APawn* ObservedPawn);
 
 	// 맵 밖 이탈 확정 시
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Match")
@@ -71,6 +78,9 @@ public:
 	FMatchSignature OnMatchReset;
 
 protected:
+	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
+	UPROPERTY(EditDefaultsOnly, Category = "Match|Network")
+	bool bRequireClientReadiness = false;
 	virtual void OnMatchStateSet() override;
 	virtual void HandleMatchIsWaitingToStart() override;
 	virtual void HandleMatchHasStarted() override;
@@ -87,5 +97,11 @@ protected:
 	TObjectPtr<USOResourceSpawnerComponent> ResourceSpawner;
 
 private:
+	int32 GetRequiredPlayers() const;
+	int32 CountParticipants(const AController* Excluded = nullptr) const;
+	bool AreClientsReady() const;
+	void InvalidateClientReadiness(const AController* Excluded = nullptr);
+	FString CheckNetworkAdmission(const FString& Options) const;
+	TMap<TWeakObjectPtr<APlayerController>, TWeakObjectPtr<APawn>> ReadyClients;
 	TSet<int32> RescueIds;
 };

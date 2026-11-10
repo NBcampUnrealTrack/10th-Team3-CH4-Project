@@ -58,6 +58,12 @@ private:
 	void ReleaseVoiceKey();
 	void ReportConnection();
 	void CheckInitialData();
+	void CheckMatchInitialData();
+	bool IsPlayerMovementAllowed() const;
+	int32 ObservedMatchId = INDEX_NONE;
+	FString LastMatchSnapshot;
+	UFUNCTION(Server, Reliable)
+	void ServerConfirmMatchReady(int32 MatchId, int32 Generation, APawn* ObservedPawn);
 	void RunAuthorityProbe();
 	ANetworkTestTarget* FindTestTarget(int32 TargetIndex) const;
 

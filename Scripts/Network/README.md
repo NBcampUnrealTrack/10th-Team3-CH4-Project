@@ -126,15 +126,27 @@ Steam 두 PC 확인 항목: 양방향 V키/음성 감지, 작은 목소리에서
 
 ### 팀원 캐릭터 테스트
 
-`L_TestPlayer`는 `BP_NetworkPlayerTestGameMode`를 사용한다. Pawn은 팀원의 `BP_SOPlayerCharacter`, Controller는 `ASOPlayerController`를 상속한 `NetworkTestPlayerController`, PlayerState는 `SOPlayerState`다. PlayerStart 두 곳을 사용하며 두 명의 초기화 확인이 완료되면 입력과 이동을 허용한다. 기존 `L_NetworkTest`는 독립 회귀 테스트용으로 유지한다.
+`L_TestPlayer`는 현재 `BP_SOGameMode`를 상속한 `BP_NetworkMatchTestGameMode`를 사용한다. Pawn은 팀원의 `BP_SOPlayerCharacter`, Controller는 `NetworkTestPlayerController`, 상태는 실제 `SOGameState`와 `SOMatchPlayerState`다. PlayerStart 두 곳을 사용한다. 기존 `L_NetworkTest`는 독립 회귀 테스트용으로 유지한다.
 
 ```powershell
 ./Scripts/Network/Test-NetworkConnection.ps1 -PlayerCharacter
 ```
 
-이 옵션은 팀원 캐릭터로 접속·소유 관계·정원·입력 매핑 등록·준비 후 이동 허용을 확인한다. 실제 화면에서 걷기·회전·점프를 양쪽에서 확인하는 시험은 별도로 진행한다. 달리기 속도, 스태미너, 등반과 매달리기의 네트워크 처리는 이번 연결 범위에 포함하지 않는다.
+이 옵션은 URL의 GameMode override로 기존 MOCK GameMode를 선택하여 팀원 캐릭터의 접속·소유 관계·정원·입력 매핑 등록을 회귀 검증한다. 실제 화면에서 걷기·회전·점프를 양쪽에서 확인하는 시험은 별도로 진행한다. 달리기 속도, 스태미너, 등반과 매달리기의 네트워크 처리는 이번 연결 범위에 포함하지 않는다.
 
-맵 연결 재설정은 Editor 빌드 후 에디터를 종료하고 `SetupPlayerNetworkTest.py`를 `-run=pythonscript`로 실행한다. 원본 맵 백업은 `Saved/CharacterIntegration/`에 보관한다. 이 스크립트는 테스트 맵의 GameMode를 변경하고 PlayerStart가 하나일 때 두 번째 지점을 추가한다.
+실제 경기 연결 재설정은 Editor 빌드 후 에디터를 종료하고 `SetupMatchNetworkTest.py`를 `-run=pythonscript`로 실행한다. 이전 `SetupPlayerNetworkTest.py`는 MOCK 설정으로 되돌리는 스크립트다.
+
+### 실제 경기 준비 확인
+
+`SOGameMode.bRequireClientReadiness`는 기본적으로 꺼져 있으며 통합 테스트 BP에서만 활성화한다. 준비 확인을 사용할 맵에는 이를 지원하는 PlayerController가 필요하다. 서버는 대기 중 Pawn을 먼저 생성하고 이동을 잠근다. 클라이언트가 참가자 전체의 Pawn/PlayerState 연결을 확인한 후 소유 Controller의 RPC로 자신의 준비를 알린다. 서버는 판 번호·준비 세대·소유 관계를 검증하고 필요한 인원이 모두 준비되면 기존 `StartMatch()`를 한 번 호출한다.
+
+시작 아이템은 기존 `HandleMatchHasStarted()`의 `OnStartingItemsGiven` 알림을 유지한다. 준비 확인은 초기 아이템 지급을 기다리지 않는다. 이 테스트의 지급 로그는 지급 알림 횟수만 검증하며 인벤토리의 실제 수량 지급까지 증명하지 않는다. 자원 배치 실패 시 시작을 막는 기존 TODO도 그대로다.
+
+```powershell
+./Scripts/Network/Test-MatchReadiness.ps1
+```
+
+한 명일 때 대기, 호스트 교체, 잘못된 판/세대/Pawn 거절, 중복 준비 요청, 같은 시작 시각 수신, 이동 해제, 시작 전 이탈과 대체 참가자 접속을 별도 프로세스로 확인한다. 로그와 결과는 `Saved/Automation/MatchReadiness/`에 기록한다. Steam·환경 연출·실제 아이템 지급은 별도 통합 검증 대상이다.
 
 `SetupNetworkTestMenu.py`는 에디터 종료 후 실행한다. 기존 GameInstance BP와 메뉴 맵 액터를 보존하고 메뉴 맵의 GameMode override만 설정한다. 다른 부모를 가진 기존 동명 WBP는 덮어쓰지 않는다.
 

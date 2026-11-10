@@ -10,6 +10,9 @@
 #include "Misc/Parse.h"
 #include "NetworkTestGameMode.h"
 #include "NetworkTestGameState.h"
+#include "GameMode/SOGameState.h"
+#include "GameMode/SOGameMode.h"
+#include "GameMode/SOMatchPlayerState.h"
 #include "NetworkTestTarget.h"
 #include "NetworkTestSessionSubsystem.h"
 #include "Engine/GameInstance.h"
@@ -80,8 +83,7 @@ void ANetworkTestPlayerController::ToggleGameMenu()
 		bShowMouseCursor = false;
 		SetIgnoreMoveInput(false);
 		SetIgnoreLookInput(false);
-		const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
-		if (GetPawn() && State && State->GetReadiness().bStarted)
+		if (GetPawn() && IsPlayerMovementAllowed())
 		{
 			GetPawn()->EnableInput(this);
 		}
@@ -122,8 +124,7 @@ void ANetworkTestPlayerController::RefreshPlayerMovementGate()
 	{
 		return;
 	}
-	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
-	const bool bReady = State && State->GetReadiness().bStarted;
+	const bool bReady = IsPlayerMovementAllowed();
 	if (GatedPawn.Get() == PlayerCharacter && bPlayerMovementUnlocked == bReady)
 	{
 		return;
@@ -423,8 +424,108 @@ void ANetworkTestPlayerController::RunAuthorityProbe()
 	UE_LOG(LogNetworkTest, Display, TEXT("NET_TEST AuthorityProbeSent ValidRequests=%d Mock=1"), bSendValid ? 10 : 0);
 }
 
+bool ANetworkTestPlayerController::IsPlayerMovementAllowed() const
+{
+	if (const ASOGameState* State = GetWorld()->GetGameState<ASOGameState>())
+	{
+		const ASOMatchPlayerState* PS = GetPlayerState<ASOMatchPlayerState>();
+		return State->GetMatchPhase() == ESOMatchPhase::InProgress && PS && !PS->IsDead();
+	}
+	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
+	return State && State->GetReadiness().bStarted;
+}
+
+void ANetworkTestPlayerController::ServerConfirmMatchReady_Implementation(int32 MatchId, int32 Generation, APawn* ObservedPawn)
+{
+	if (ASOGameMode* Mode = GetWorld()->GetAuthGameMode<ASOGameMode>())
+	{
+		Mode->ConfirmClientReady(this, MatchId, Generation, ObservedPawn);
+	}
+}
+
+void ANetworkTestPlayerController::CheckMatchInitialData()
+{
+	const ASOGameState* State = GetWorld()->GetGameState<ASOGameState>();
+	if (!IsLocalController() || !State)
+	{
+		return;
+	}
+	const FSOMatchReadiness& Ready = State->GetReadiness();
+	const FString Snapshot = FString::Printf(TEXT("Match=%d Phase=%s Generation=%d Players=%d Ready=%d Required=%d Start=%.3f"),
+		State->GetMatchId(), *State->GetMatchState().ToString(), Ready.Generation, Ready.Players,
+		Ready.ReadyPlayers, Ready.RequiredPlayers, State->GetMatchStartTime());
+	if (Snapshot != LastMatchSnapshot)
+	{
+		LastMatchSnapshot = Snapshot;
+		UE_LOG(LogNetworkTest, Display, TEXT("MATCH_NET %s"), *Snapshot);
+	}
+	if (State->GetMatchPhase() != ESOMatchPhase::WaitingToStart || State->GetMatchId() <= 0
+		|| Ready.Generation <= 0 || Ready.Players != Ready.RequiredPlayers
+		|| State->PlayerArray.Num() != Ready.RequiredPlayers || !IsValid(GetPawn())
+		|| !IsValid(PlayerState) || GetPawn()->GetController() != this || GetPawn()->GetOwner() != this
+		|| GetPawn()->GetPlayerState() != PlayerState || PlayerState->GetOwner() != this)
+	{
+		return;
+	}
+	for (const APlayerState* PS : State->PlayerArray)
+	{
+		if (!IsValid(PS) || PS->IsInactive() || PS->IsOnlyASpectator() || !IsValid(PS->GetPawn())
+			|| PS->GetPawn()->GetPlayerState() != PS)
+		{
+			return;
+		}
+	}
+	if (ObservedMatchId != State->GetMatchId() || ObservedGeneration != Ready.Generation || InitialPawn.Get() != GetPawn())
+	{
+		ObservedMatchId = State->GetMatchId();
+		ObservedGeneration = Ready.Generation;
+		InitialPawn = GetPawn();
+		ObservedAt = GetWorld()->GetTimeSeconds();
+		bSentInitialData = false;
+	}
+	if (bSentInitialData || bRequestedTestDisconnect)
+	{
+		return;
+	}
+	const TCHAR* CommandLine = FCommandLine::Get();
+	if (FParse::Param(CommandLine, TEXT("NetworkTestDisconnectBeforeReady")))
+	{
+		if (GetWorld()->GetTimeSeconds() - ObservedAt >= 2.0)
+		{
+			bRequestedTestDisconnect = true;
+			ConsoleCommand(TEXT("disconnect"));
+		}
+		return;
+	}
+	float Delay = 0;
+	FParse::Value(CommandLine, TEXT("NetworkTestReadyDelay="), Delay);
+	if (FParse::Param(CommandLine, TEXT("NetworkTestHoldReady"))
+		|| GetWorld()->GetTimeSeconds() - ObservedAt < FMath::Clamp(Delay, 0.f, 60.f))
+	{
+		return;
+	}
+	bSentInitialData = true;
+	if (FParse::Param(CommandLine, TEXT("NetworkTestInvalidReady")))
+	{
+		ServerConfirmMatchReady(ObservedMatchId - 1, ObservedGeneration, GetPawn());
+		ServerConfirmMatchReady(ObservedMatchId, ObservedGeneration - 1, GetPawn());
+		ServerConfirmMatchReady(ObservedMatchId, ObservedGeneration, nullptr);
+	}
+	int32 Burst = 1;
+	FParse::Value(CommandLine, TEXT("NetworkTestReadyBurst="), Burst);
+	for (int32 Index = 0; Index < FMath::Clamp(Burst, 1, 10); ++Index)
+	{
+		ServerConfirmMatchReady(ObservedMatchId, ObservedGeneration, GetPawn());
+	}
+}
+
 void ANetworkTestPlayerController::CheckInitialData()
 {
+	if (GetWorld()->GetGameState<ASOGameState>())
+	{
+		CheckMatchInitialData();
+		return;
+	}
 	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
 	if (!IsLocalController() || !State || !State->GetReadiness().RoundId.IsValid())
 	{
@@ -505,6 +606,13 @@ void ANetworkTestPlayerController::CheckInitialData()
 
 FString ANetworkTestPlayerController::DescribeReadiness() const
 {
+	if (const ASOGameState* Match = GetWorld()->GetGameState<ASOGameState>())
+	{
+		const FSOMatchReadiness& Ready = Match->GetReadiness();
+		return FString::Printf(TEXT("Match=%d Phase=%s Ready=%d/%d Generation=%d Time=%.1f"),
+			Match->GetMatchId(), *Match->GetMatchState().ToString(), Ready.ReadyPlayers, Ready.RequiredPlayers,
+			Ready.Generation, Match->GetMatchTime());
+	}
 	const ANetworkTestGameState* State = GetWorld()->GetGameState<ANetworkTestGameState>();
 	if (!State)
 	{
@@ -521,7 +629,8 @@ void ANetworkTestHUD::DrawHUD()
 	Super::DrawHUD();
 	if (const ANetworkTestPlayerController* PC = Cast<ANetworkTestPlayerController>(GetOwningPlayerController()))
 	{
-		DrawText(TEXT("NETWORK TEST - MOCK initialization, no gameplay/inventory"), FLinearColor::Yellow, 20, 20);
+		DrawText(GetWorld()->GetGameState<ASOGameState>() ? TEXT("STICK ON - MATCH NETWORK TEST")
+			: TEXT("NETWORK TEST - MOCK initialization, no gameplay/inventory"), FLinearColor::Yellow, 20, 20);
 		DrawText(PC->DescribeConnection(), FLinearColor::White, 20, 45);
 		DrawText(TEXT("WASD: move | Mouse: turn | Space: jump"), FLinearColor::White, 20, 70);
 		DrawText(PC->DescribeReadiness(), FLinearColor::Yellow, 20, 95);
