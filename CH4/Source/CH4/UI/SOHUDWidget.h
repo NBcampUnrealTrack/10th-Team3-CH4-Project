@@ -67,15 +67,20 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "SO|HUD|Material")
 	void OnJoinRejectedNotice(EJoinRejectReason Reason, const FText& Message);
 
+	// 키 안내는 SOPlayerCharacter의 입력 배치(E 토글, R 지지, Alt 회전)와 맞춰야 한다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt", "판자를 들고 있습니다");
+	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt", "E 놓기 · R 지지 · Alt+마우스 회전");
 
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText JoinPromptText = NSLOCTEXT("SOHUD", "JoinPrompt", "접합 중... 키를 계속 누르세요");
+	FText JoinPromptText = NSLOCTEXT("SOHUD", "JoinPrompt", "접합 중... E를 계속 누르세요");
 
-	// 판자 지지 안내는 OnSupportStateUpdated에서 따로 처리하므로 비워 두면 프롬프트에 안 뜸
+	// 지지 중일 때 프롬프트. 비워 두면 표시하지 않는다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText SupportPromptText;
+	FText SupportPromptText = NSLOCTEXT("SOHUD", "SupportPrompt", "지지 중 · E 길게 접합 · R 다시 들기");
+
+	// 지지 중 판자에서 너무 멀어졌을 때 프롬프트 (SupportPromptText 대신 표시)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText SupportReachWarningPromptText = NSLOCTEXT("SOHUD", "SupportReachWarningPrompt", "판자에서 너무 멀어요! 가까이 가세요");
 
 	// 돌풍 경고에 돌풍 진행 중 상태도 포함할지
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Hazard")

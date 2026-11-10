@@ -192,7 +192,7 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 		}
 		else if (Interaction->IsSupporting())
 		{
-			Prompt = SupportPromptText;
+			Prompt = Interaction->IsSupportReachWarningActive() ? SupportReachWarningPromptText : SupportPromptText;
 		}
 	}
 

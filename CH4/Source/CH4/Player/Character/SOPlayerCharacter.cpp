@@ -96,6 +96,17 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 
 	EIC->BindAction(InteractionAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleInteractionInput);
 	EIC->BindAction(InteractionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleInteractionInput);
+
+	// 판자 지지/회전. BP에서 액션을 지정하지 않았으면 바인딩하지 않는다.
+	if (SupportAction)
+	{
+		EIC->BindAction(SupportAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleSupportInput);
+	}
+	if (CarryRotateAction)
+	{
+		EIC->BindAction(CarryRotateAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleCarryRotateInput);
+		EIC->BindAction(CarryRotateAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleCarryRotateInput);
+	}
 }
 
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
@@ -190,6 +201,15 @@ void ASOPlayerCharacter::HandleStopMoveInput(const FInputActionValue& InValue)
 void ASOPlayerCharacter::HandleLookInput(const FInputActionValue& InValue)
 {
 	const FVector2D LookVector = InValue.Get<FVector2D>();
+
+	// Alt를 누른 채 판자를 들고 있으면 마우스 입력을 판자 회전으로 쓰고 카메라는 고정한다.
+	// HandleCarryLookInput은 들고 있는 판자가 없거나 회전 키가 아니면 false를 돌려준다.
+	if (bCarryRotateHeld && MaterialInteractionComp &&
+		MaterialInteractionComp->HandleCarryLookInput(LookVector.X, LookVector.Y, true))
+	{
+		return;
+	}
+
 	AddControllerYawInput(LookVector.X);
 	AddControllerPitchInput(LookVector.Y);
 }
@@ -326,17 +346,47 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 	{
 		return;
 	}
-	bool Check = InValue.Get<bool>();
-	if (Check)
+	// E 한 키로 판자 조작 (토글 방식)
+	//  - 들고 있으면: 놓기
+	//  - 지지 중이면: 길게 눌러 접합 (다시 들려면 R로 지지 해제)
+	//  - 그 외: 조준한 판자를 잡고, 잡을 판자가 없으면 근처 판자 끝에 접합 시도
+	// 떼면: 이번 입력이 접합을 시작했을 때만 완료 요청. 너무 빨리 떼면 서버가 TooEarly로 거절하고 정리한다.
+	if (InValue.Get<bool>())
 	{
-		MaterialInteractionComp->RequestBeginJoinAuto();
-		MaterialInteractionComp->RequestGrab();
+		bInteractionStartedJoin = false;
+
+		if (MaterialInteractionComp->GetCarriedMaterial())
+		{
+			MaterialInteractionComp->RequestRelease();
+			return;
+		}
+
+		if (MaterialInteractionComp->IsSupporting() || !MaterialInteractionComp->TryRequestGrab())
+		{
+			MaterialInteractionComp->RequestBeginJoinAuto();
+			bInteractionStartedJoin = true;
+		}
 	}
-	else
+	else if (bInteractionStartedJoin)
 	{
-		MaterialInteractionComp->RequestCancelJoin();
+		bInteractionStartedJoin = false;
 		MaterialInteractionComp->RequestCompleteJoin();
 	}
+}
+
+void ASOPlayerCharacter::HandleSupportInput(const FInputActionValue& InValue)
+{
+	// R: 들고 있으면 지지(고정), 지지 중이면 해제하고 다시 들기. 판단은 서버(Server_ToggleSupport)가 한다.
+	if (MaterialInteractionComp && InValue.Get<bool>())
+	{
+		MaterialInteractionComp->RequestToggleSupport();
+	}
+}
+
+void ASOPlayerCharacter::HandleCarryRotateInput(const FInputActionValue& InValue)
+{
+	// Alt를 누르고 있는 동안만 true. 실제 회전은 HandleLookInput에서 처리한다.
+	bCarryRotateHeld = InValue.Get<bool>();
 }
 
 void ASOPlayerCharacter::Server_DoLauch_Implementation(FVector Velocity)

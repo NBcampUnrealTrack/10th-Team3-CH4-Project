@@ -36,25 +36,32 @@ void USOMaterialInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 
 void USOMaterialInteractionComponent::RequestGrab()
 {
+	TryRequestGrab();
+}
+
+// RequestGrab과 같지만, 서버에 잡기 요청을 실제로 보냈는지 돌려준다.
+// 캐릭터가 E 한 키로 "잡기 → 안 되면 접합"을 고를 때 사용한다.
+bool USOMaterialInteractionComponent::TryRequestGrab()
+{
 	ACharacter* Me = GetOwnerCharacter();
 	const APlayerController* Controller =
 		IsValid(Me) ? Cast<APlayerController>(Me->GetController()) : nullptr;
 
 	if (!Controller || !Controller->IsLocalController())
 	{
-		return;
+		return false;
 	}
 
 	if (SupportedMaterial)
 	{
 		// 지지 중에는 서버가 기존 잡기 지점을 그대로 사용한다.
 		Server_Grab(SupportedMaterial.Get(), FVector_NetQuantize10(FVector::ZeroVector));
-		return;
+		return true;
 	}
 
 	if (MaxGrabDistance <= 0.f)
 	{
-		return;
+		return false;
 	}
 
 	FVector ViewLocation;
@@ -69,7 +76,7 @@ void USOMaterialInteractionComponent::RequestGrab()
 	if (!TraceGrabSurface(
 		ViewLocation, ViewLocation + ViewRotation.Vector() * TraceLength, Hit))
 	{
-		return;
+		return false;
 	}
 
 	ASOMaterial* Material = Cast<ASOMaterial>(Hit.GetActor());
@@ -77,12 +84,13 @@ void USOMaterialInteractionComponent::RequestGrab()
 		Hit.GetComponent() != Material->GetRootComponent() ||
 		!IsGrabPointInRange(*Me, Hit.ImpactPoint))
 	{
-		return;
+		return false;
 	}
 
 	const FVector LocalPoint =
 		Material->GetActorTransform().InverseTransformPosition(Hit.ImpactPoint);
 	Server_Grab(Material, FVector_NetQuantize10(LocalPoint));
+	return true;
 }
 
 bool USOMaterialInteractionComponent::IsGrabPointInRange(
@@ -697,6 +705,13 @@ void USOMaterialInteractionComponent::BeginJoin(
 		&USOMaterialInteractionComponent::CheckActiveJoinContact,
 		0.05f, true);
 
+	// 게이지가 다 차면 키를 떼지 않아도 서버가 바로 접합을 완료한다.
+	// 그 전에 키를 떼면 기존처럼 완료 요청 → TooEarly로 거절·정리된다.
+	GetWorld()->GetTimerManager().SetTimer(
+		JoinAutoCompleteTimer, this,
+		&USOMaterialInteractionComponent::CompleteJoin,
+		FMath::Max(JoinProgress.HoldTime, 0.01f), false);
+
 	NotifyJoinProgressChanged();
 }
 
@@ -782,6 +797,7 @@ void USOMaterialInteractionComponent::CancelJoin()
 void USOMaterialInteractionComponent::ClearJoin()
 {
 	GetWorld()->GetTimerManager().ClearTimer(JoinContactTimer);
+	GetWorld()->GetTimerManager().ClearTimer(JoinAutoCompleteTimer);
 	JoinSurface.Reset();
 	JoinFacePoint = FVector::ZeroVector;
 	JoinFaceNormal = FVector::ZeroVector;

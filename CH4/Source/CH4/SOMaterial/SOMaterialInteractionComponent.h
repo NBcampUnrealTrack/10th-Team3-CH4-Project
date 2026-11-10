@@ -65,6 +65,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestGrab();
 
+	// 잡기 요청을 서버에 보냈으면 true (조준한 곳에 잡을 판자가 없으면 false)
+	UFUNCTION(BlueprintCallable, Category = "Material")
+	bool TryRequestGrab();
+
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestRelease();
 
@@ -238,6 +242,9 @@ private:
 	FVector JoinFacePoint = FVector::ZeroVector;
 	FVector JoinFaceNormal = FVector::ZeroVector;
 	FTimerHandle JoinContactTimer;
+
+	// 홀드 시간이 지나면 CompleteJoin을 자동 호출 (서버)
+	FTimerHandle JoinAutoCompleteTimer;
 	TWeakObjectPtr<USOInventoryComponent> JoinInventory;
 	int32 JoinSlotIndex = INDEX_NONE;
 	int32 JoinEndIndex = INDEX_NONE;

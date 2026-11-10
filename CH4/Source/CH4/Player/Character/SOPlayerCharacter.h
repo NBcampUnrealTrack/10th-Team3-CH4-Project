@@ -107,8 +107,17 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> InventoryAction;
 
+	// E: 판자 잡기/놓기 토글. 지지 중이거나 잡을 판자가 없으면 길게 눌러 접합
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> InteractionAction;
+
+	// R: 들고 있는 판자를 지지(고정) ↔ 지지 해제 후 다시 들기 (IA_Support, Boolean)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> SupportAction;
+
+	// Left Alt 누르는 동안: 마우스 움직임이 카메라 대신 들고 있는 판자를 회전 (IA_CarryRotate, Boolean)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> CarryRotateAction;
 #pragma endregion
 
 protected:
@@ -133,6 +142,17 @@ protected:
 	void HandleInventoryInput(const FInputActionValue& InValue);
 	
 	void HandleInteractionInput(const FInputActionValue& InValue);
+
+	void HandleSupportInput(const FInputActionValue& InValue);
+
+	void HandleCarryRotateInput(const FInputActionValue& InValue);
+
+private:
+	// 이번 E 입력이 접합을 시작했는지. 뗄 때 접합 완료/취소를 보낼지 판단한다.
+	bool bInteractionStartedJoin = false;
+
+	// Alt(회전 키)를 누르고 있는지. HandleLookInput이 카메라 대신 판자 회전으로 보낸다.
+	bool bCarryRotateHeld = false;
 #pragma endregion
 protected:
 	void HoldingObj();
