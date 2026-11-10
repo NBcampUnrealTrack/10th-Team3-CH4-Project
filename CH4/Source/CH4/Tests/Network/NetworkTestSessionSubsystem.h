@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "Interfaces/OnlineSessionInterface.h"
 #include "OnlineSessionSettings.h"
 #include "Subsystems/GameInstanceSubsystem.h"
@@ -29,6 +30,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Network Test|Sessions")
 	void LeaveSession();
+	void QuitGame();
+	void BindWindowClose();
+	bool IsLeaving() const { return bLeaving; }
 
 	UFUNCTION(BlueprintPure, Category = "Network Test|Sessions")
 	FString GetResultLabel(int32 ResultIndex) const;
@@ -46,6 +50,14 @@ public:
 	FString Status = TEXT("Steam에 로그인한 뒤 방을 만들거나 검색하세요.");
 
 private:
+	void BeginLeave(bool bQuit);
+	void FinishLeave();
+	bool HandleWindowClose();
+	bool CheckLeaveTimeout(float DeltaTime);
+	bool bLeaving = false;
+	bool bQuitAfterLeave = false;
+	double LeaveDeadline = 0;
+	FTSTicker::FDelegateHandle LeaveTicker;
 	bool PrepareOperation();
 	void SetStatus(const FString& Message, bool bInBusy = false);
 	void OnCreated(FName SessionName, bool bSuccess);

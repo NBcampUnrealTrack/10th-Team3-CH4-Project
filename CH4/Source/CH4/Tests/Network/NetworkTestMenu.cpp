@@ -142,6 +142,7 @@ void ANetworkTestMenuPlayerController::BeginPlay()
 	Super::BeginPlay();
 	if (IsLocalController())
 	{
+		GetGameInstance()->GetSubsystem<UNetworkTestSessionSubsystem>()->BindWindowClose();
 		Menu = CreateWidget<UNetworkTestMenu>(this, MenuClass);
 		Menu->AddToViewport();
 		FInputModeUIOnly Input;

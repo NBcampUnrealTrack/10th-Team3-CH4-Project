@@ -26,7 +26,7 @@ $mapFile = Join-Path $repoRoot 'CH4/Content/Project/Tests/Network/L_NetworkTest.
 $testMap = '/Game/Project/Tests/Network/L_NetworkTest'
 if ($PlayerCharacter)
 {
-    $testMap = '/Game/Stick_On/TestMaps/Player_Test/L_TestPlayer'
+    $testMap = '/Game/Stick_On/TestMaps/Player_Test/L_TestPlayer?game=/Game/Project/Tests/Network/BP_NetworkPlayerTestGameMode.BP_NetworkPlayerTestGameMode_C'
     $mapFile = Join-Path $repoRoot 'CH4/Content/Stick_On/TestMaps/Player_Test/L_TestPlayer.umap'
 }
 if (-not (Test-Path $editor) -or -not (Test-Path $mapFile))
