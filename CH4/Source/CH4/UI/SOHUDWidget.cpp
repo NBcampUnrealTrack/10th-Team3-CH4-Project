@@ -1,12 +1,31 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 #include "SOHUDWidget.h"
+#include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
+#include "../Environment/SOWaveDirector.h"
+#include "../Environment/SOWindDirector.h"
+#include "../Player/State/SOPlayerState.h"
 #include "../SOInventory/SOBackpack.h"
 #include "../SOInventory/SOInventoryComponent.h"
+
+namespace
+{
+	constexpr float DirectorSearchInterval = 1.f;
+	constexpr float StaminaEpsilon = 0.05f;
+	constexpr float JoinProgressEpsilon = 0.01f;
+}
+
+void USOHUDWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	ResetCachedState();
+}
 
 void USOHUDWidget::BindPawn(APawn* Pawn)
 {
 	UnbindInventory();
+	UnbindMaterialInteraction();
+	ResetCachedState();
 
 	if (IsValid(Pawn))
 	{
@@ -21,7 +40,10 @@ void USOHUDWidget::BindPawn(APawn* Pawn)
 		);
 	}
 
+	BindMaterialInteraction(Pawn);
+
 	RefreshInventory();
+	PushSupportState();
 }
 
 void USOHUDWidget::SetStamina(float Current, float EffectiveMax, float BaseMax)
@@ -32,10 +54,213 @@ void USOHUDWidget::SetStamina(float Current, float EffectiveMax, float BaseMax)
 	ApplyStamina(CurrentFraction, MaxFraction);
 }
 
+FText USOHUDWidget::GetJoinRejectText(EJoinRejectReason Reason)
+{
+	switch (Reason)
+	{
+	case EJoinRejectReason::NoTarget:     return NSLOCTEXT("SOHUD", "JoinNoTarget", "근처에 지지 중인 판자가 없습니다");
+	case EJoinRejectReason::Busy:         return NSLOCTEXT("SOHUD", "JoinBusy", "지금은 접합할 수 없습니다");
+	case EJoinRejectReason::NotSupported: return NSLOCTEXT("SOHUD", "JoinNotSupported", "판자를 먼저 지지해야 합니다");
+	case EJoinRejectReason::InvalidItem:  return NSLOCTEXT("SOHUD", "JoinInvalidItem", "접합에 쓸 재료가 없습니다");
+	case EJoinRejectReason::NotEnough:    return NSLOCTEXT("SOHUD", "JoinNotEnough", "재료가 부족합니다");
+	case EJoinRejectReason::NoSurface:    return NSLOCTEXT("SOHUD", "JoinNoSurface", "판자 끝에 붙일 면이 없습니다");
+	case EJoinRejectReason::SlotBusy:     return NSLOCTEXT("SOHUD", "JoinSlotBusy", "다른 작업 중인 슬롯입니다");
+	case EJoinRejectReason::TooEarly:     return NSLOCTEXT("SOHUD", "JoinTooEarly", "조금 더 누르고 있어야 합니다");
+	case EJoinRejectReason::Interrupted:  return NSLOCTEXT("SOHUD", "JoinInterrupted", "접합이 중단되었습니다");
+	default:                              return FText::GetEmpty();
+	}
+}
+
+void USOHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+
+	DirectorSearchCooldown -= InDeltaTime;
+
+	UpdateStamina();
+	UpdateHazards();
+	UpdateJoinAndPrompt();
+}
+
 void USOHUDWidget::NativeDestruct()
 {
 	UnbindInventory();
+	UnbindMaterialInteraction();
 	Super::NativeDestruct();
+}
+
+void USOHUDWidget::ResetCachedState()
+{
+	LastStaminaCurrent = -1.f;
+	LastStaminaEffectiveMax = -1.f;
+	bHasHazardState = false;
+	bLastJoining = false;
+	LastJoinProgress = -1.f;
+	bHasPrompt = false;
+	LastPrompt.Reset();
+}
+
+// 스태미나는 로컬 PlayerState에서 계산되므로 로컬 값을 그대로 읽음
+void USOHUDWidget::UpdateStamina()
+{
+	ASOPlayerState* PS = GetOwningPlayerState<ASOPlayerState>();
+	if (!PS)
+	{
+		return;
+	}
+
+	const float BaseMax = PS->GetMaxStamina();
+	const float EffectiveMax = PS->GetEffectiveMaxStamina();
+	const float Current = PS->GetCurrentStamina();
+
+	if (FMath::Abs(Current - LastStaminaCurrent) < StaminaEpsilon
+		&& FMath::Abs(EffectiveMax - LastStaminaEffectiveMax) < StaminaEpsilon)
+	{
+		return;
+	}
+
+	LastStaminaCurrent = Current;
+	LastStaminaEffectiveMax = EffectiveMax;
+	SetStamina(Current, EffectiveMax, BaseMax);
+}
+
+// 파도/돌풍 디렉터는 클라이언트에서도 같은 시간표로 Tick하므로 로컬에서 읽어도 서버와 맞음
+void USOHUDWidget::UpdateHazards()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	if ((!WaveDirector.IsValid() || !WindDirector.IsValid()) && DirectorSearchCooldown <= 0.f)
+	{
+		DirectorSearchCooldown = DirectorSearchInterval;
+		if (!WaveDirector.IsValid())
+		{
+			TActorIterator<ASOWaveDirector> It(World);
+			WaveDirector = It ? *It : nullptr;
+		}
+		if (!WindDirector.IsValid())
+		{
+			TActorIterator<ASOWindDirector> It(World);
+			WindDirector = It ? *It : nullptr;
+		}
+	}
+
+	const ASOWaveDirector* Wave = WaveDirector.Get();
+	const ASOWindDirector* Wind = WindDirector.Get();
+
+	const bool bWave = Wave && Wave->IsWarningActive();
+	const bool bGust = Wind && (Wind->IsWarningActive() || (bGustWarningIncludesActiveGust && Wind->IsGustActive()));
+
+	if (bHasHazardState && bWave == bLastWaveWarning && bGust == bLastGustWarning)
+	{
+		return;
+	}
+
+	bHasHazardState = true;
+	bLastWaveWarning = bWave;
+	bLastGustWarning = bGust;
+	SetHazardWarnings(bWave, bGust);
+}
+
+void USOHUDWidget::UpdateJoinAndPrompt()
+{
+	const USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get();
+
+	const bool bJoining = Interaction && Interaction->IsJoining();
+	const float Progress = bJoining ? Interaction->GetJoinProgress() : 0.f;
+
+	if (bJoining != bLastJoining || (bJoining && FMath::Abs(Progress - LastJoinProgress) >= JoinProgressEpsilon))
+	{
+		bLastJoining = bJoining;
+		LastJoinProgress = Progress;
+		OnJoinProgressUpdated(bJoining, Progress);
+	}
+
+	FText Prompt = FText::GetEmpty();
+	if (Interaction)
+	{
+		if (bJoining)
+		{
+			Prompt = JoinPromptText;
+		}
+		else if (Interaction->GetCarriedMaterial())
+		{
+			Prompt = CarryPromptText;
+		}
+		else if (Interaction->IsSupporting())
+		{
+			Prompt = SupportPromptText;
+		}
+	}
+
+	const FString PromptString = Prompt.ToString();
+	if (bHasPrompt && PromptString == LastPrompt)
+	{
+		return;
+	}
+
+	bHasPrompt = true;
+	LastPrompt = PromptString;
+	SetInteractionPrompt(Prompt);
+}
+
+void USOHUDWidget::BindMaterialInteraction(APawn* Pawn)
+{
+	USOMaterialInteractionComponent* Interaction = IsValid(Pawn) ? Pawn->FindComponentByClass<USOMaterialInteractionComponent>() : nullptr;
+	MaterialInteraction = Interaction;
+	if (!Interaction)
+	{
+		return;
+	}
+
+	Interaction->OnSupportChanged.AddUniqueDynamic(this, &USOHUDWidget::NativeOnSupportChanged);
+	Interaction->OnSupportReachWarningChanged.AddUniqueDynamic(this, &USOHUDWidget::NativeOnSupportReachWarningChanged);
+	Interaction->OnSupportResumeBlockedByRider.AddUniqueDynamic(this, &USOHUDWidget::NativeOnSupportBlockedByRider);
+	Interaction->OnJoinRejected.AddUniqueDynamic(this, &USOHUDWidget::NativeOnJoinRejected);
+}
+
+void USOHUDWidget::UnbindMaterialInteraction()
+{
+	if (USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get())
+	{
+		Interaction->OnSupportChanged.RemoveDynamic(this, &USOHUDWidget::NativeOnSupportChanged);
+		Interaction->OnSupportReachWarningChanged.RemoveDynamic(this, &USOHUDWidget::NativeOnSupportReachWarningChanged);
+		Interaction->OnSupportResumeBlockedByRider.RemoveDynamic(this, &USOHUDWidget::NativeOnSupportBlockedByRider);
+		Interaction->OnJoinRejected.RemoveDynamic(this, &USOHUDWidget::NativeOnJoinRejected);
+	}
+	MaterialInteraction.Reset();
+}
+
+void USOHUDWidget::PushSupportState()
+{
+	const USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get();
+	OnSupportStateUpdated(
+		Interaction && Interaction->IsSupporting(),
+		Interaction && Interaction->IsSupportReachWarningActive()
+	);
+}
+
+void USOHUDWidget::NativeOnSupportChanged(bool bIsSupporting)
+{
+	PushSupportState();
+}
+
+void USOHUDWidget::NativeOnSupportReachWarningChanged(bool bWarningActive)
+{
+	PushSupportState();
+}
+
+void USOHUDWidget::NativeOnSupportBlockedByRider()
+{
+	OnSupportBlockedByRider();
+}
+
+void USOHUDWidget::NativeOnJoinRejected(EJoinRejectReason Reason)
+{
+	OnJoinRejectedNotice(Reason, GetJoinRejectText(Reason));
 }
 
 void USOHUDWidget::RefreshInventory()

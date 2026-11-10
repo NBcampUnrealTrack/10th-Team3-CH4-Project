@@ -30,6 +30,14 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 	InventoryComp = CreateDefaultSubobject<USOInventoryComponent>(TEXT("InventoryComponent"));
 	MaterialInteractionComp = CreateDefaultSubobject<USOMaterialInteractionComponent>(TEXT("MaterialInteractionComponent"));
 
+	// 자재 운반 기준점. SOMaterial.cpp의 GrabPointTag("GrabPoint")와 태그 이름이 같아야 한다.
+	// 캡슐(루트)에 붙여 캐릭터 회전만 따라가고, 카메라 상하 회전에는 영향을 받지 않게 한다.
+	// 기본 위치는 캡슐 중심에서 40cm 위(대략 가슴 높이). 앞쪽 거리는 자재 쪽 CarryForwardOffset이 더한다.
+	GrabPointComp = CreateDefaultSubobject<USceneComponent>(TEXT("GrabPoint"));
+	GrabPointComp->SetupAttachment(RootComponent);
+	GrabPointComp->SetRelativeLocation(FVector(0.f, 0.f, 40.f));
+	GrabPointComp->ComponentTags.Add(TEXT("GrabPoint"));
+
 	NormalSpeed = 300.0f;
 	SpeedMulitplier = 1.5f;
 	RunSpeed = NormalSpeed * SpeedMulitplier;
