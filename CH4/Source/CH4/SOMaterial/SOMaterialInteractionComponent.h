@@ -4,12 +4,16 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/NetSerialization.h"
 #include "SOMaterialInteractionComponent.generated.h"
 
 class ASOMaterial;
 class ACharacter;
+class UPrimitiveComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSupportChanged, bool, bIsSupporting);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSupportReachWarningChanged, bool, bWarningActive);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSupportResumeBlockedByRider);
 
 class ASOPickupItem;
 class ASOBackpack;
@@ -72,6 +76,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestToggleSupport();
 
+	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
+	bool HandleCarryLookInput(float MouseX, float MouseY, bool bRotateKeyDown);
+
 	UFUNCTION(BlueprintPure, Category = "Material")
 	ASOMaterial* GetSupportedMaterial() const { return SupportedMaterial; }
 
@@ -80,6 +87,15 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Material")
 	FOnSupportChanged OnSupportChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Material|Support")
+	FOnSupportResumeBlockedByRider OnSupportResumeBlockedByRider;
+
+	UPROPERTY(BlueprintAssignable, Category = "Material|Support")
+	FOnSupportReachWarningChanged OnSupportReachWarningChanged;
+
+	UFUNCTION(BlueprintPure, Category = "Material|Support")
+	bool IsSupportReachWarningActive() const { return bSupportReachWarning; }
 
 	UFUNCTION(BlueprintCallable, Category = "Joint")
 	void RequestBeginJoin(USOInventoryComponent* Inventory, int32 SlotIndex);
@@ -110,24 +126,43 @@ protected:
 
 private:
 	UFUNCTION(Server, Reliable)
-	void Server_Grab(ASOMaterial* Material);
+	void Server_Grab(ASOMaterial* Material, FVector_NetQuantize10 RequestedLocalPoint);
 
 	UFUNCTION(Server, Reliable)
 	void Server_Release();
 
-	void TryGrab(ASOMaterial* Material);
+	void TryGrab(ASOMaterial* Material, const FVector* RequestedLocalPoint = nullptr);
 	void ReleaseCarried(bool bForced);
 
 	UFUNCTION(Server, Reliable)
-	void Server_BeginSupport();
+	void Server_ToggleSupport();
 
 	UFUNCTION(Server, Reliable)
-	void Server_EndSupport();
+	void Server_RotateCarry(ASOMaterial* Material, float YawDegrees, float PitchDegrees);
+
+	void FlushCarryLookInput();
+
+	FVector2D PendingCarryLook = FVector2D::ZeroVector;
+	TWeakObjectPtr<ASOMaterial> PendingCarryLookMaterial;
+	FTimerHandle CarryLookTimer;
+
+	void TryResumeFromSupport();
 
 	void BeginSupport();
 	void EndSupport();
 	void CheckSupportMove();
 	void NotifySupportChanged();
+
+	bool IsGrabPointInRange(const ACharacter& Character, const FVector& Point) const;
+	bool TraceGrabSurface(const FVector& Start, const FVector& End, FHitResult& OutHit) const;
+
+	UFUNCTION(Client, Reliable)
+	void Client_SupportResumeBlockedByRider();
+
+	UFUNCTION()
+	void OnRep_SupportReachWarning();
+
+	void SetSupportReachWarning(bool bNewWarning);
 
 	UFUNCTION()
 	void OnRep_SupportedMaterial();
@@ -149,12 +184,17 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Material")
 	float SupportCheckInterval = 0.25f;
 
-	FVector SupportStartLocation = FVector::ZeroVector;
+	UPROPERTY(ReplicatedUsing = OnRep_SupportReachWarning)
+	bool bSupportReachWarning = false;
+	
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Support", meta = (ClampMin = "0.05", ClampMax = "0.99"))
+	float SupportReachWarningRatio = 0.80f;
+
 	FTimerHandle SupportCheckTimer;
 
 private:
 	UFUNCTION(Server, Reliable)
-	void Server_BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex);
+	void Server_BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex, UPrimitiveComponent* Surface, FVector AimPoint, FVector AimNormal);
 
 	UFUNCTION(Server, Reliable)
 	void Server_CompleteJoin();
@@ -165,7 +205,9 @@ private:
 	UFUNCTION(Client, Reliable)
 	void Client_JoinRejected(EJoinRejectReason Reason);
 
-	void BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex);
+	void BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex, UPrimitiveComponent* Surface, const FVector& AimPoint, const FVector& AimNormal);
+	bool IsActiveJoinContactValid() const;
+	void CheckActiveJoinContact();
 	void CompleteJoin();
 	void CancelJoin();
 	void ClearJoin();
@@ -192,6 +234,10 @@ private:
 	float JoinTimeTolerance = 0.1f;
 
 	TWeakObjectPtr<ASOMaterial> JoinMaterial;
+	TWeakObjectPtr<UPrimitiveComponent> JoinSurface;
+	FVector JoinFacePoint = FVector::ZeroVector;
+	FVector JoinFaceNormal = FVector::ZeroVector;
+	FTimerHandle JoinContactTimer;
 	TWeakObjectPtr<USOInventoryComponent> JoinInventory;
 	int32 JoinSlotIndex = INDEX_NONE;
 	int32 JoinEndIndex = INDEX_NONE;
