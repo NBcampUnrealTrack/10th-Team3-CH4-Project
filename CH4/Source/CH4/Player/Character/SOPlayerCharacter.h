@@ -13,6 +13,8 @@
 
 class UInputAction;
 class UInputMappingContext;
+class USOInventoryComponent;
+class USOMaterialInteractionComponent;
 
 UCLASS()
 class CH4_API ASOPlayerCharacter : public ACharacter
@@ -22,9 +24,23 @@ class CH4_API ASOPlayerCharacter : public ACharacter
 public:
 	ASOPlayerCharacter();
 
+#pragma region Component
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<class UCameraComponent> CameraComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USOParkourComponent> ParkourComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USOHoldingPipeComponent> HoldingPipeComp;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USOInventoryComponent> InventoryComp;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USOMaterialInteractionComponent> MaterialInteractionComp;
+#pragma endregion
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | State")
 	ECurrentPlayerState CharacterState;
@@ -54,11 +70,7 @@ public:
 	ECurrentPlayerState GetState() { return CharacterState; }
 
 protected:
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<USOParkourComponent> ParkourComp;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<USOHoldingPipeComponent> HoldingPipeComp;
 
 #pragma region InputSystem
 #pragma region InputAction
@@ -83,6 +95,12 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> PickupAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> InventoryAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> InteractionAction;
 #pragma endregion
 
 protected:
@@ -104,7 +122,9 @@ protected:
 
 	void HandlePickupInput(const FInputActionValue& InValue);
 
+	void HandleInventoryInput(const FInputActionValue& InValue);
 	
+	void HandleInteractionInput(const FInputActionValue& InValue);
 #pragma endregion
 protected:
 	void HoldingObj();
