@@ -1,4 +1,26 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+// ============================================================================
+// SOHUDWidget.h
+//
+// [역할]
+//   인게임 HUD의 C++ 베이스. C++가 게임 상태를 읽어 BlueprintImplementableEvent로 넘기고,
+//   WBP_SOHUD는 받은 값을 화면에 그리기만 한다.
+//
+// [연결된 곳]
+//   - ASOPlayerController   : 이 위젯을 생성하고 BindPawn(내 캐릭터)을 호출
+//   - ASOPlayerState        : 스태미나 (ApplyStamina)
+//   - ASOWaveDirector / ASOWindDirector : 파도·돌풍 경고 (SetHazardWarnings)
+//   - USOMaterialInteractionComponent   : 운반·지지·접합 상태 → 안내 문구, 접합 게이지, 실패 메시지
+//   - USOBondGunComponent   : 본드건 분사 게이지·안내 문구
+//   - USOInventoryComponent : 슬롯 (SetSlot / SetSlotInfo)
+//       * 슬롯 위젯(WBP_SOItemSlot)의 TXT_Name, PB_Remaining은 C++가 이름으로 찾아 직접 채운다
+//         (BaseSlot_0~1 = 기본 슬롯, BaseSlot_3~6 = 배낭 슬롯)
+//
+// [네트워크]
+//   로컬 플레이어 화면 전용. 서버에서 복제된 값만 읽는다.
+//
+// [에디터에서 조절]
+//   WBP_SOHUD > Class Defaults > SO|HUD (안내 문구, 대체 아이콘 FallbackItemIcon)
+// ============================================================================
 
 #pragma once
 
@@ -51,6 +73,12 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "SO|HUD")
 	void SetSlot(bool bBackpack, int32 Index, FName ItemID, UTexture2D* Icon, int32 Quantity);
 
+	// SetSlot과 같은 시점에 호출. 아이콘 외 정보(이름, 남은 양)를 슬롯에 표시할 때 사용 (구현은 선택)
+	// RemainingFraction: 남은 양을 쓰는 아이템(본드 등)이면 0~1, 아니면 -1
+	// 빈 슬롯이면 DisplayName이 비어 있고 RemainingFraction은 -1
+	UFUNCTION(BlueprintImplementableEvent, Category = "SO|HUD")
+	void SetSlotInfo(bool bBackpack, int32 Index, const FText& DisplayName, float RemainingFraction);
+
 	// 판자 지지 상태. bReachWarning은 지지 중 너무 멀어질 때 true
 	UFUNCTION(BlueprintImplementableEvent, Category = "SO|HUD|Material")
 	void OnSupportStateUpdated(bool bSupporting, bool bReachWarning);
@@ -97,6 +125,11 @@ protected:
 	// 돌풍 경고에 돌풍 진행 중 상태도 포함할지
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Hazard")
 	bool bGustWarningIncludesActiveGust = true;
+
+	// 아이템 데이터(DT_Item)에 Icon이 비어 있을 때 슬롯에 대신 보여 줄 아이콘.
+	// 비어 있으면 슬롯이 빈 칸처럼 보여서, 기본값으로 엔진 기본 텍스처를 넣어 둔다
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Slot")
+	TObjectPtr<UTexture2D> FallbackItemIcon;
 
 private:
 	UFUNCTION()

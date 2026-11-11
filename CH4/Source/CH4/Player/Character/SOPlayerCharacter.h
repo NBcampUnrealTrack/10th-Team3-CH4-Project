@@ -1,4 +1,25 @@
+// ============================================================================
 // SOPlayerCharacter.h
+//
+// [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
+//   - GrabPointComp ("GrabPoint" 태그) : 판자 운반 기준점. 없으면 판자를 들어 올리지 못함
+//   - BondGunComp : 본드건(폼건)
+//   - 입력 : SupportAction(R), CarryRotateAction(Left Alt), CarryDistanceAction(휠), EquipSlotActions(1, 2)
+//
+// [키 배치]
+//   E          : 판자 잡기 ↔ 놓기 / 지지 중이면 길게 눌러 접합
+//   R          : 들고 있는 판자 지지 ↔ 다시 들기
+//   Alt+마우스 : 판자 반대쪽 끝 기울이기 (놓을 때까지 유지)
+//   휠         : 판자를 멀리/가까이
+//   1, 2       : 본드가 든 슬롯이면 본드건 장착/해제
+//   좌클릭     : 본드건을 들었으면 폼 분사, 아니면 기존 등반 동작
+//
+// [연결된 곳]
+//   USOMaterialInteractionComponent, USOBondGunComponent, USOInventoryComponent
+//
+// [에디터에서 조절]
+//   BP_SOPlayerCharacter > Class Defaults > Character | Input (액션 지정, 휠 한 칸 거리, 기울기 반전)
+// ============================================================================
 
 #pragma once
 

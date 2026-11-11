@@ -1,3 +1,25 @@
+// ============================================================================
+// SOMaterial.h  (판자 등 건축 자재)
+//
+// [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
+//   - 물리 끌기 운반 (#pragma region PhysicsDrag) : 운반 중에도 물리를 유지하고 잡은 지점만 손 앞으로 당김
+//       · 휠 거리(AdjustCarryDistance), 카메라 yaw 따라가기, Alt 기울기 유지(RotateCarryTarget)
+//   - End 소켓이 없는 메시도 판자 끝을 계산 (GetEndLocation)
+//   - 관대한 접촉 판정 (IsStaticJointFaceInContact, Joint|Contact 값)
+//   - 두 번째 끝 접합 허용(Joined), 폼 고정(TryCommitFoamJoint / CanJoinToSurface / CanAcceptJoint)
+//
+// [연결된 곳]
+//   - USOMaterialInteractionComponent : 잡기·놓기·지지·회전·거리 요청을 서버에서 이 클래스로 전달
+//   - USOBondGunComponent             : 폼이 충분히 뭉치면 TryCommitFoamJoint 호출
+//   - ASOPlayerCharacter의 "GrabPoint" 태그 컴포넌트 : 운반 기준점(손 위치)
+//
+// [네트워크]
+//   물리와 상태 변경은 서버만. 클라이언트는 RepState(위치·상태)를 받아 보간해서 그린다.
+//
+// [에디터에서 조절]
+//   BP_PlankTest > Class Defaults > Material|Drag, Joint|Contact
+// ============================================================================
+
 #pragma once
 
 #include "CoreMinimal.h"

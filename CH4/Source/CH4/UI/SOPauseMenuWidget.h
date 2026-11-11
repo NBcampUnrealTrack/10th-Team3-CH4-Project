@@ -1,4 +1,17 @@
+// ============================================================================
 // SOPauseMenuWidget.h
+//
+// [역할]
+//   일시정지 메뉴의 C++ 베이스. 계속하기 / 세션 나가기 / 게임 종료, 호스트·클라이언트 표시.
+//
+// [연결된 곳]
+//   - ASOPlayerController          : 메뉴를 열고(NotifyOpened) 닫는다(ClosePauseMenu)
+//   - UNetworkTestSessionSubsystem : 세션 나가기(LeaveSession), 게임 종료(QuitGame)
+//   - WBP_PauseMenu                : 레이아웃. Btn_Resume / Btn_Leave / Btn_Quit / Txt_Role 이름이면 자동 연결
+//
+// [네트워크]
+//   리슨 서버 호스트가 나가면 세션이 끝나 모든 클라이언트가 함께 끊긴다 (IsHost로 구분).
+// ============================================================================
 
 #pragma once
 

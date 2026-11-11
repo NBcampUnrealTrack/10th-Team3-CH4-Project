@@ -1525,6 +1525,20 @@ void ASOMaterial::ApplyCarryPhysicsSettings(bool bCarrying)
 	bCarryPhysicsApplied = bCarrying;
 }
 
+/**
+ * [역할]   물리 끌기 운반의 매 프레임 처리. 판자는 물리 시뮬레이션 중이고, 여기서 힘·토크만 더한다.
+ *
+ * [호출]   ASOMaterial::Tick (서버, 상태가 Carried이고 bUsePhysicsDrag일 때)
+ * [읽는 값] 들고 있는 캐릭터의 "GrabPoint" 컴포넌트 위치, 조준 방향, CarryDistance(휠),
+ *          HeldElevationDegrees(Alt 기울기), CarryYawOffset(잡을 때 판자-카메라 각도 차)
+ *
+ * [처리 순서]
+ *   1) 잡은 지점을 손 앞 목표로 당기는 스프링-댐퍼 (Drag* 값)
+ *   2) Alt로 기울였으면 그 각도를 유지 (HoldElevation*, 무게로 처지는 만큼 적분 보정)
+ *   3) 카메라 yaw를 따라 판자를 수평으로 돌림 (YawFollow*)
+ *   4) 잡은 지점이 DragBreakDistance 이상 벌어진 채 DragBreakTime이 지나면 놓침
+ *      → 캐릭터의 USOMaterialInteractionComponent::ForceRelease 호출
+ */
 void ASOMaterial::TickPhysicsDrag(float DeltaSeconds)
 {
 	ACharacter* Leader = GetLeader();

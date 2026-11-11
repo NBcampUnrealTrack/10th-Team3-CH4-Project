@@ -1,4 +1,22 @@
+// ============================================================================
 // SOPlayerController.h
+//
+// [역할]
+//   로컬 플레이어의 UI를 만들고 연결한다. 인게임 HUD 생성, 일시정지 메뉴 열기/닫기, 일시정지 키 입력.
+//
+// [연결된 곳]
+//   - USOHUDWidget          : BeginPlay/ReceivedPlayer에서 생성, 폰이 바뀔 때(SetPawn) BindPawn 호출
+//   - USOPauseMenuWidget    : TogglePauseMenu / OpenPauseMenu / ClosePauseMenu
+//   - BP_SOPlayerController : HUDWidgetClass, PauseMenuClass, UIMappingContext(IMC_UI), PauseAction(IA_Pause) 지정
+//   - NetworkTestPlayerController : 이 클래스를 상속하므로 같은 UI 동작을 물려받음
+//
+// [네트워크]
+//   - 위젯은 IsLocalController()일 때만 만든다. 리슨 서버 호스트가 다른 플레이어 몫을 만들지 않는다.
+//   - 일시정지 메뉴는 게임 시간을 멈추지 않고, 이 플레이어의 폰 입력만 막는다.
+//
+// [에디터에서 조절]
+//   BP_SOPlayerController > Class Defaults > SO|UI
+// ============================================================================
 
 #pragma once
 

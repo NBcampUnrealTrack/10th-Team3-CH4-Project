@@ -131,6 +131,13 @@ int32 USOInventoryComponent::AddItemToSlot(int32 SlotIndex, FName ItemID, int32 
 		Slot.Quantity = AddAmount;
 		Slot.RemainingAmount = RemainingAmount;
 
+		// 남은 양을 쓰는 아이템(본드 등)인데 줍는 아이템에 남은 양이 지정돼 있지 않으면(0) 새것으로 보고 가득 채운다.
+		// (BP_Bond 등 픽업 액터의 RemainingAmount 기본값이 0이라, 그대로 두면 줍자마자 빈 본드가 된다)
+		if (ItemData->bConsumeRemaining && Slot.RemainingAmount <= 0)
+		{
+			Slot.RemainingAmount = ItemData->MaxRemainingAmount;
+		}
+
 		NotifyInventoryChanged();
 
 		return Quantity - AddAmount;

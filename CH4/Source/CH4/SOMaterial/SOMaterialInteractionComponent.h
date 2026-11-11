@@ -1,4 +1,19 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+// ============================================================================
+// SOMaterialInteractionComponent.h  (캐릭터 쪽 자재 조작)
+//
+// [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
+//   - TryRequestGrab : 잡기 요청을 실제로 보냈는지 반환 (E 한 키로 잡기/접합을 고르기 위함)
+//   - RequestAdjustCarryDistance / Server_AdjustCarryDistance : 마우스 휠 거리 조절
+//   - NotifySupportedMaterialJoined : 본드건 등 다른 경로로 접합됐을 때 지지 상태 정리
+//   - JoinAutoCompleteTimer : 접합 게이지가 차면 서버가 자동 완료
+//   - JoinAimTolerance / JoinAimNormalDotMin : 접합 시작 판정 완화
+//
+// [연결된 곳]
+//   - ASOPlayerCharacter  : E(잡기·놓기·접합), R(지지), Alt(기울기), 휠(거리) 입력을 이 컴포넌트로 보냄
+//   - ASOMaterial         : 서버에서 실제 상태 변경
+//   - USOBondGunComponent : 폼 고정 시 NotifySupportedMaterialJoined 호출
+//   - USOHUDWidget        : 운반·지지·접합 상태를 읽어 안내 표시
+// ============================================================================
 
 #pragma once
 

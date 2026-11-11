@@ -1,4 +1,27 @@
+// ============================================================================
 // SOBondGunComponent.h
+//
+// [역할]
+//   본드건(폼건). 본드 아이템을 손에 들고 좌클릭으로 폼을 뿌려 판자를 벽·바닥에 고정한다.
+//
+// [연결된 곳]
+//   - ASOPlayerCharacter    : 이 컴포넌트를 생성(BondGunComp), 슬롯 키 / 좌클릭 입력을 넘겨줌
+//   - USOInventoryComponent : 장착할 슬롯 확인, 폼 한 방울마다 본드 남은 양 차감(ConsumeRemainingAmount)
+//   - ASOMaterial           : 고정 판정 후 TryCommitFoamJoint()로 판자 고정
+//   - USOMaterialInteractionComponent : 판자를 지지 중이던 플레이어의 지지 상태 정리
+//   - USOHUDWidget          : IsEquipped / GetSprayProgress / HasSprayTarget을 읽어 게이지·안내 표시
+//
+// [네트워크]
+//   - 장착·분사·판정은 전부 서버. 클라이언트는 Request*()로 요청만 보낸다.
+//   - Deposits(폼 방울 목록)는 모두에게 복제 → 각자 화면에 그린다.
+//   - SprayProgress / Debug* 값은 소유 클라이언트에게만 복제 (HUD·디버그 표시용).
+//
+// [에디터에서 조절]
+//   BP_SOPlayerCharacter > BondGunComponent > BondGun|Spray, BondGun|Join, BondGun|Visual
+//
+// [아직 안 된 것]
+//   폼 이펙트 에셋(지금은 디버그 점/선), 판자끼리 고정
+// ============================================================================
 
 #pragma once
 

@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 #include "SOHUDWidget.h"
 #include "EngineUtils.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/Pawn.h"
 #include "../Environment/SOWaveDirector.h"
 #include "../Environment/SOWindDirector.h"
@@ -8,18 +9,70 @@
 #include "../SOInventory/SOBackpack.h"
 #include "../SOInventory/SOInventoryComponent.h"
 #include "../Player/Component/SOBondGunComponent.h"
+#include "Components/ProgressBar.h"
+#include "Components/TextBlock.h"
 
 namespace
 {
 	constexpr float DirectorSearchInterval = 1.f;
 	constexpr float StaminaEpsilon = 0.05f;
 	constexpr float JoinProgressEpsilon = 0.01f;
+
+	// WBP_SOHUD 안의 슬롯 위젯 이름 (기본 슬롯 2칸, 배낭 슬롯 4칸)
+	const FName BaseSlotWidgetNames[] = { TEXT("BaseSlot_0"), TEXT("BaseSlot_1") };
+	const FName BackpackSlotWidgetNames[] = { TEXT("BaseSlot_3"), TEXT("BaseSlot_4"), TEXT("BaseSlot_5"), TEXT("BaseSlot_6") };
+
+	// HUD 안에서 슬롯 위젯(WBP_SOItemSlot)을 이름으로 찾는다. 범위 밖이거나 없으면 nullptr
+	UUserWidget* FindSlotWidget(const UUserWidget* Hud, bool bBackpack, int32 Index)
+	{
+		const FName* Names = bBackpack ? BackpackSlotWidgetNames : BaseSlotWidgetNames;
+		const int32 Count = bBackpack ? UE_ARRAY_COUNT(BackpackSlotWidgetNames) : UE_ARRAY_COUNT(BaseSlotWidgetNames);
+		if (!Hud || Index < 0 || Index >= Count)
+		{
+			return nullptr;
+		}
+		return Cast<UUserWidget>(Hud->GetWidgetFromName(Names[Index]));
+	}
+
+	// 슬롯 위젯(WBP_SOItemSlot) 안의 이름·남은 양 위젯을 C++에서 직접 채운다.
+	// BP에서 SetSlotInfo를 연결하지 않아도 동작하게 하기 위함. 위젯이 없으면 아무것도 하지 않는다.
+	void ApplySlotInfoToWidget(UUserWidget* SlotWidget, const FText& DisplayName, float RemainingFraction)
+	{
+		if (!SlotWidget)
+		{
+			return;
+		}
+
+		if (UTextBlock* NameText = Cast<UTextBlock>(SlotWidget->GetWidgetFromName(TEXT("TXT_Name"))))
+		{
+			NameText->SetText(DisplayName);
+		}
+
+		if (UProgressBar* RemainingBar = Cast<UProgressBar>(SlotWidget->GetWidgetFromName(TEXT("PB_Remaining"))))
+		{
+			if (RemainingFraction >= 0.f)
+			{
+				RemainingBar->SetPercent(RemainingFraction);
+				RemainingBar->SetVisibility(ESlateVisibility::HitTestInvisible);
+			}
+			else
+			{
+				RemainingBar->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
+	}
 }
 
 void USOHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	ResetCachedState();
+
+	// 아이콘 없는 아이템용 대체 아이콘. BP에서 지정하지 않았으면 엔진 기본 텍스처를 쓴다
+	if (!FallbackItemIcon)
+	{
+		FallbackItemIcon = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture"));
+	}
 }
 
 void USOHUDWidget::BindPawn(APawn* Pawn)
@@ -323,11 +376,29 @@ void USOHUDWidget::RefreshSlot(USOInventoryComponent* Inventory, bool bBackpack,
 		if (!InventorySlot || InventorySlot->IsEmpty())
 		{
 			SetSlot(bBackpack, Index, NAME_None, nullptr, 0);
+			SetSlotInfo(bBackpack, Index, FText::GetEmpty(), -1.f);
+			ApplySlotInfoToWidget(FindSlotWidget(this, bBackpack, Index), FText::GetEmpty(), -1.f);
 			continue;
 		}
 
 		const FSOItemData* Data = Inventory->FindItemData(InventorySlot->ItemID);
-		SetSlot(bBackpack, Index, InventorySlot->ItemID, Data ? Data->Icon.Get() : nullptr, InventorySlot->Quantity);
+
+		// DT_Item에 아이콘이 없으면 대체 아이콘을 보내서 슬롯이 빈 칸처럼 보이지 않게 한다
+		UTexture2D* Icon = Data ? Data->Icon.Get() : nullptr;
+		if (!Icon)
+		{
+			Icon = FallbackItemIcon;
+		}
+		SetSlot(bBackpack, Index, InventorySlot->ItemID, Icon, InventorySlot->Quantity);
+
+		// 이름(없으면 행 이름)과 남은 양 비율
+		const FText DisplayName = (Data && !Data->DisplayName.IsEmpty())
+			? Data->DisplayName : FText::FromName(InventorySlot->ItemID);
+		const float RemainingFraction = (Data && Data->bConsumeRemaining && Data->MaxRemainingAmount > 0)
+			? FMath::Clamp(static_cast<float>(InventorySlot->RemainingAmount) / Data->MaxRemainingAmount, 0.f, 1.f)
+			: -1.f;
+		SetSlotInfo(bBackpack, Index, DisplayName, RemainingFraction);
+		ApplySlotInfoToWidget(FindSlotWidget(this, bBackpack, Index), DisplayName, RemainingFraction);
 	}
 }
 

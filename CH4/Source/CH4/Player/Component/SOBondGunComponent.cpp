@@ -349,6 +349,22 @@ void USOBondGunComponent::RemoveInvalidDeposits()
 	});
 }
 
+/**
+ * [역할]   방금 폼이 떨어진 지점 주변을 검사해서, 조건이 맞으면 판자를 그 자리에 고정한다.
+ *
+ * [호출]   ServerTickSpray() → EmitDeposit() 성공 시마다 (서버, 분사 간격마다)
+ * [호출함] ASOMaterial::CanAcceptJoint / CanJoinToSurface / TryCommitFoamJoint
+ *          USOMaterialInteractionComponent::NotifySupportedMaterialJoined
+ *
+ * [판정 순서]
+ *   1) 폼 지점에서 JoinBondRadius 안에 있는 "접합 가능한 판자"를 찾는다
+ *   2) 모든 플레이어의 폼 중 반경 안의 것을 판자 쪽 / 표면별로 센다
+ *   3) 양쪽 MinDepositsPerSide 이상 + 합계 RequiredDepositsForJoin 이상
+ *      + 판자-표면 틈이 MaxFoamGap 이하 → 고정
+ *
+ * [결과]   bHasSprayTarget, SprayProgress, Debug* 값을 갱신 (HUD·디버그 표시용)
+ * [주의]   판자끼리 고정은 아직 지원하지 않음 (판자에 묻은 폼은 "판자 쪽"으로만 셈)
+ */
 void USOBondGunComponent::EvaluateJoins(const FVector* SprayPoint)
 {
 	UWorld* World = GetWorld();

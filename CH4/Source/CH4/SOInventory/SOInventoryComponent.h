@@ -1,4 +1,15 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+// ============================================================================
+// SOInventoryComponent.h
+//
+// [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
+//   - CanConsumeRemainingAmount / ConsumeRemainingAmount : 남은 양을 쓰는 아이템(본드)을 조금씩 사용
+//       → USOBondGunComponent가 폼 한 방울마다 호출
+//   - AddItemToSlot : 남은 양을 쓰는 아이템을 빈 슬롯에 넣을 때 남은 양이 0이면 MaxRemainingAmount로 채움
+//
+// [알려진 문제 (보류)]
+//   본드 잔량 바(PB_Remaining)가 아직 표시되지 않음. DT_Item의 Bond 행(Consume Remaining,
+//   Max Remaining Amount)과 픽업 경로를 함께 확인해야 함
+// ============================================================================
 
 #pragma once
 
