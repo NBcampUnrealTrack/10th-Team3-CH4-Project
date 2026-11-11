@@ -15,6 +15,7 @@ class UInputAction;
 class UInputMappingContext;
 class USOInventoryComponent;
 class USOMaterialInteractionComponent;
+class USOExtendHandComponent;
 
 UCLASS()
 class CH4_API ASOPlayerCharacter : public ACharacter
@@ -40,6 +41,9 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USOMaterialInteractionComponent> MaterialInteractionComp;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USOExtendHandComponent> ExtendHandComponent;
 #pragma endregion
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | State")
@@ -94,6 +98,9 @@ protected:
 	TObjectPtr<UInputAction> ActionAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> RightActionAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> PickupAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
@@ -117,6 +124,8 @@ protected:
 	void HandleStopRunInput(const FInputActionValue& InValue);
 
 	void HandleActionInput(const FInputActionValue& InValue);
+
+	void HandleRightActionInput(const FInputActionValue& InValue);
 
 	void HandleStopActionInput(const FInputActionValue& InValue);
 

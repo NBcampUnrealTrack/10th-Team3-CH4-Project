@@ -11,6 +11,7 @@
 
 #include "SOInventory/SOInventoryComponent.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
+#include "Player/Component/SOExtendHandComponent.h"
 
 
 ASOPlayerCharacter::ASOPlayerCharacter()
@@ -29,6 +30,7 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 	HoldingPipeComp = CreateDefaultSubobject<USOHoldingPipeComponent>(TEXT("HoldingPipeComponent"));
 	InventoryComp = CreateDefaultSubobject<USOInventoryComponent>(TEXT("InventoryComponent"));
 	MaterialInteractionComp = CreateDefaultSubobject<USOMaterialInteractionComponent>(TEXT("MaterialInteractionComponent"));
+	ExtendHandComponent = CreateDefaultSubobject<USOExtendHandComponent>(TEXT("ExtendHandComponent"));
 
 	NormalSpeed = 300.0f;
 	SpeedMulitplier = 1.5f;
@@ -80,7 +82,7 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	EIC->BindAction(RunAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleRunInput);
 
 	EIC->BindAction(ActionAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleActionInput);
-	EIC->BindAction(ActionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleStopActionInput);
+	EIC->BindAction(RightActionAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleRightActionInput);
 
 	EIC->BindAction(PickupAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandlePickupInput);
 
@@ -286,6 +288,18 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 		{
 			return;
 		}
+	}
+}
+
+void ASOPlayerCharacter::HandleRightActionInput(const FInputActionValue& InValue)
+{
+	if (InValue.Get<bool>())
+	{
+		ExtendHandComponent->TryPlayerGrab();
+	}
+	else
+	{
+		ExtendHandComponent->SetbIsGrabbing(true);
 	}
 }
 
