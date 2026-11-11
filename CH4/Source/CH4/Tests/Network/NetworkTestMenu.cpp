@@ -66,9 +66,13 @@ void UNetworkTestMenu::NativeOnInitialized()
 	Title->SetText(FText::FromString(TEXT("Stick On | Steam 네트워크 테스트")));
 	Layout->AddChildToVerticalBox(Title)->SetPadding(FMargin(0, 0, 0, 20));
 	HostButton = AddButton(WidgetTree, Layout, TEXT("방 만들기 (2인)"));
+	ShowcaseHostButton = AddButton(WidgetTree, Layout, TEXT("협동 전체 플레이 테스트 (2인)"));
+	GameplayHostButton = AddButton(WidgetTree, Layout, TEXT("인벤토리·접합 테스트 방 만들기 (2인)"));
 	FindButton = AddButton(WidgetTree, Layout, TEXT("방 검색"));
 	LeaveButton = AddButton(WidgetTree, Layout, TEXT("세션 정리"));
 	HostButton->OnClicked.AddDynamic(this, &ThisClass::Host);
+	ShowcaseHostButton->OnClicked.AddDynamic(this, &ThisClass::HostShowcase);
+	GameplayHostButton->OnClicked.AddDynamic(this, &ThisClass::HostGameplay);
 	FindButton->OnClicked.AddDynamic(this, &ThisClass::Find);
 	LeaveButton->OnClicked.AddDynamic(this, &ThisClass::Leave);
 	StatusLabel = WidgetTree->ConstructWidget<UTextBlock>();
@@ -107,6 +111,16 @@ void UNetworkTestMenu::Find()
 	Sessions->FindSessions();
 }
 
+void UNetworkTestMenu::HostGameplay()
+{
+	Sessions->HostSession(true);
+}
+
+void UNetworkTestMenu::HostShowcase()
+{
+	Sessions->HostSession(false, true);
+}
+
 void UNetworkTestMenu::Leave()
 {
 	Sessions->LeaveSession();
@@ -116,6 +130,8 @@ void UNetworkTestMenu::Refresh()
 {
 	StatusLabel->SetText(FText::FromString(Sessions->Status));
 	HostButton->SetIsEnabled(!Sessions->bBusy);
+	ShowcaseHostButton->SetIsEnabled(!Sessions->bBusy);
+	GameplayHostButton->SetIsEnabled(!Sessions->bBusy);
 	FindButton->SetIsEnabled(!Sessions->bBusy);
 	LeaveButton->SetIsEnabled(!Sessions->bBusy);
 	Results->ClearChildren();

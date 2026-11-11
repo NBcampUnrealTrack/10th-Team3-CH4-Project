@@ -51,6 +51,8 @@ public:
 
 	float GetMaxStamina() { return MaxStamina; }
 	float GetCurrentStamina() { return CurrentStamina; }
+	// 최대치에서 감소분(MinusStamina)을 뺀 실제 상한. HUD 표시용
+	float GetEffectiveMaxStamina() const { return MaxStamina - MinusStamina; }
 
 	bool GetbCanRun() { return bCanRun; }
 	bool GetbIsClimb() { return bIsClimb; }

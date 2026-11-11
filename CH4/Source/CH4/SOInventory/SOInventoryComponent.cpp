@@ -131,6 +131,13 @@ int32 USOInventoryComponent::AddItemToSlot(int32 SlotIndex, FName ItemID, int32 
 		Slot.Quantity = AddAmount;
 		Slot.RemainingAmount = RemainingAmount;
 
+		// 남은 양을 쓰는 아이템(본드 등)인데 줍는 아이템에 남은 양이 지정돼 있지 않으면(0) 새것으로 보고 가득 채운다.
+		// (BP_Bond 등 픽업 액터의 RemainingAmount 기본값이 0이라, 그대로 두면 줍자마자 빈 본드가 된다)
+		if (ItemData->bConsumeRemaining && Slot.RemainingAmount <= 0)
+		{
+			Slot.RemainingAmount = ItemData->MaxRemainingAmount;
+		}
+
 		NotifyInventoryChanged();
 
 		return Quantity - AddAmount;
@@ -582,3 +589,54 @@ void USOInventoryComponent::Server_TryPickup_Implementation(ASOPickupItem* Picku
 
 
 
+
+bool USOInventoryComponent::CanConsumeRemainingAmount(int32 SlotIndex, int32 Amount) const
+{
+	const FInventorySlot* Slot = GetSlot(SlotIndex);
+	if (!Slot || Slot->IsEmpty() || Amount <= 0)
+	{
+		return false;
+	}
+
+	const FSOItemData* ItemData = FindItemData(Slot->ItemID);
+	if (!ItemData || !ItemData->bConsumeRemaining || ItemData->MaxRemainingAmount <= 0)
+	{
+		return false;
+	}
+
+	// 지금 남은 양 + 같은 슬롯에 쌓인 나머지 개수의 전체 양
+	const int64 Total = static_cast<int64>(Slot->RemainingAmount) +
+		static_cast<int64>(FMath::Max(Slot->Quantity - 1, 0)) * ItemData->MaxRemainingAmount;
+	return Total >= Amount;
+}
+
+bool USOInventoryComponent::ConsumeRemainingAmount(int32 SlotIndex, int32 Amount)
+{
+	if (!GetOwner()->HasAuthority() || !CanConsumeRemainingAmount(SlotIndex, Amount))
+	{
+		return false;
+	}
+
+	FInventorySlot& Slot = InventorySlots[SlotIndex];
+	const FSOItemData* ItemData = FindItemData(Slot.ItemID);
+
+	Slot.RemainingAmount -= Amount;
+
+	// 남은 양을 다 쓰면 다음 개수로 넘어간다
+	while (Slot.RemainingAmount <= 0 && Slot.Quantity > 0)
+	{
+		Slot.Quantity -= 1;
+		if (Slot.Quantity > 0)
+		{
+			Slot.RemainingAmount += ItemData->MaxRemainingAmount;
+		}
+	}
+
+	if (Slot.Quantity <= 0)
+	{
+		Slot.Clear();
+	}
+
+	NotifyInventoryChanged();
+	return true;
+}

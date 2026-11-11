@@ -1,12 +1,85 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 #include "SOHUDWidget.h"
+#include "EngineUtils.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/Pawn.h"
+#include "../Environment/SOWaveDirector.h"
+#include "../Environment/SOWindDirector.h"
+#include "../Player/State/SOPlayerState.h"
 #include "../SOInventory/SOBackpack.h"
 #include "../SOInventory/SOInventoryComponent.h"
+#include "../Player/Component/SOBondGunComponent.h"
+#include "Components/ProgressBar.h"
+#include "Components/TextBlock.h"
+
+namespace
+{
+	constexpr float DirectorSearchInterval = 1.f;
+	constexpr float StaminaEpsilon = 0.05f;
+	constexpr float JoinProgressEpsilon = 0.01f;
+
+	// WBP_SOHUD 안의 슬롯 위젯 이름 (기본 슬롯 2칸, 배낭 슬롯 4칸)
+	const FName BaseSlotWidgetNames[] = { TEXT("BaseSlot_0"), TEXT("BaseSlot_1") };
+	const FName BackpackSlotWidgetNames[] = { TEXT("BaseSlot_3"), TEXT("BaseSlot_4"), TEXT("BaseSlot_5"), TEXT("BaseSlot_6") };
+
+	// HUD 안에서 슬롯 위젯(WBP_SOItemSlot)을 이름으로 찾는다. 범위 밖이거나 없으면 nullptr
+	UUserWidget* FindSlotWidget(const UUserWidget* Hud, bool bBackpack, int32 Index)
+	{
+		const FName* Names = bBackpack ? BackpackSlotWidgetNames : BaseSlotWidgetNames;
+		const int32 Count = bBackpack ? UE_ARRAY_COUNT(BackpackSlotWidgetNames) : UE_ARRAY_COUNT(BaseSlotWidgetNames);
+		if (!Hud || Index < 0 || Index >= Count)
+		{
+			return nullptr;
+		}
+		return Cast<UUserWidget>(Hud->GetWidgetFromName(Names[Index]));
+	}
+
+	// 슬롯 위젯(WBP_SOItemSlot) 안의 이름·남은 양 위젯을 C++에서 직접 채운다.
+	// BP에서 SetSlotInfo를 연결하지 않아도 동작하게 하기 위함. 위젯이 없으면 아무것도 하지 않는다.
+	void ApplySlotInfoToWidget(UUserWidget* SlotWidget, const FText& DisplayName, float RemainingFraction)
+	{
+		if (!SlotWidget)
+		{
+			return;
+		}
+
+		if (UTextBlock* NameText = Cast<UTextBlock>(SlotWidget->GetWidgetFromName(TEXT("TXT_Name"))))
+		{
+			NameText->SetText(DisplayName);
+		}
+
+		if (UProgressBar* RemainingBar = Cast<UProgressBar>(SlotWidget->GetWidgetFromName(TEXT("PB_Remaining"))))
+		{
+			if (RemainingFraction >= 0.f)
+			{
+				RemainingBar->SetPercent(RemainingFraction);
+				RemainingBar->SetVisibility(ESlateVisibility::HitTestInvisible);
+			}
+			else
+			{
+				RemainingBar->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
+	}
+}
+
+void USOHUDWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	ResetCachedState();
+
+	// 아이콘 없는 아이템용 대체 아이콘. BP에서 지정하지 않았으면 엔진 기본 텍스처를 쓴다
+	if (!FallbackItemIcon)
+	{
+		FallbackItemIcon = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture"));
+	}
+}
 
 void USOHUDWidget::BindPawn(APawn* Pawn)
 {
 	UnbindInventory();
+	UnbindMaterialInteraction();
+	ResetCachedState();
 
 	if (IsValid(Pawn))
 	{
@@ -21,7 +94,10 @@ void USOHUDWidget::BindPawn(APawn* Pawn)
 		);
 	}
 
+	BindMaterialInteraction(Pawn);
+
 	RefreshInventory();
+	PushSupportState();
 }
 
 void USOHUDWidget::SetStamina(float Current, float EffectiveMax, float BaseMax)
@@ -32,10 +108,232 @@ void USOHUDWidget::SetStamina(float Current, float EffectiveMax, float BaseMax)
 	ApplyStamina(CurrentFraction, MaxFraction);
 }
 
+FText USOHUDWidget::GetJoinRejectText(EJoinRejectReason Reason)
+{
+	switch (Reason)
+	{
+	case EJoinRejectReason::NoTarget:     return NSLOCTEXT("SOHUD", "JoinNoTarget", "근처에 지지 중인 판자가 없습니다");
+	case EJoinRejectReason::Busy:         return NSLOCTEXT("SOHUD", "JoinBusy", "지금은 접합할 수 없습니다");
+	case EJoinRejectReason::NotSupported: return NSLOCTEXT("SOHUD", "JoinNotSupported", "판자를 먼저 지지해야 합니다");
+	case EJoinRejectReason::InvalidItem:  return NSLOCTEXT("SOHUD", "JoinInvalidItem", "접합에 쓸 재료가 없습니다");
+	case EJoinRejectReason::NotEnough:    return NSLOCTEXT("SOHUD", "JoinNotEnough", "재료가 부족합니다");
+	case EJoinRejectReason::NoSurface:    return NSLOCTEXT("SOHUD", "JoinNoSurface", "판자 끝에 붙일 면이 없습니다");
+	case EJoinRejectReason::SlotBusy:     return NSLOCTEXT("SOHUD", "JoinSlotBusy", "다른 작업 중인 슬롯입니다");
+	case EJoinRejectReason::TooEarly:     return NSLOCTEXT("SOHUD", "JoinTooEarly", "조금 더 누르고 있어야 합니다");
+	case EJoinRejectReason::Interrupted:  return NSLOCTEXT("SOHUD", "JoinInterrupted", "접합이 중단되었습니다");
+	default:                              return FText::GetEmpty();
+	}
+}
+
+void USOHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+
+	DirectorSearchCooldown -= InDeltaTime;
+
+	UpdateStamina();
+	UpdateHazards();
+	UpdateJoinAndPrompt();
+}
+
 void USOHUDWidget::NativeDestruct()
 {
 	UnbindInventory();
+	UnbindMaterialInteraction();
 	Super::NativeDestruct();
+}
+
+void USOHUDWidget::ResetCachedState()
+{
+	LastStaminaCurrent = -1.f;
+	LastStaminaEffectiveMax = -1.f;
+	bHasHazardState = false;
+	bLastJoining = false;
+	LastJoinProgress = -1.f;
+	bHasPrompt = false;
+	LastPrompt.Reset();
+}
+
+// 스태미나는 로컬 PlayerState에서 계산되므로 로컬 값을 그대로 읽음
+void USOHUDWidget::UpdateStamina()
+{
+	ASOPlayerState* PS = GetOwningPlayerState<ASOPlayerState>();
+	if (!PS)
+	{
+		return;
+	}
+
+	const float BaseMax = PS->GetMaxStamina();
+	const float EffectiveMax = PS->GetEffectiveMaxStamina();
+	const float Current = PS->GetCurrentStamina();
+
+	if (FMath::Abs(Current - LastStaminaCurrent) < StaminaEpsilon
+		&& FMath::Abs(EffectiveMax - LastStaminaEffectiveMax) < StaminaEpsilon)
+	{
+		return;
+	}
+
+	LastStaminaCurrent = Current;
+	LastStaminaEffectiveMax = EffectiveMax;
+	SetStamina(Current, EffectiveMax, BaseMax);
+}
+
+// 파도/돌풍 디렉터는 클라이언트에서도 같은 시간표로 Tick하므로 로컬에서 읽어도 서버와 맞음
+void USOHUDWidget::UpdateHazards()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	if ((!WaveDirector.IsValid() || !WindDirector.IsValid()) && DirectorSearchCooldown <= 0.f)
+	{
+		DirectorSearchCooldown = DirectorSearchInterval;
+		if (!WaveDirector.IsValid())
+		{
+			TActorIterator<ASOWaveDirector> It(World);
+			WaveDirector = It ? *It : nullptr;
+		}
+		if (!WindDirector.IsValid())
+		{
+			TActorIterator<ASOWindDirector> It(World);
+			WindDirector = It ? *It : nullptr;
+		}
+	}
+
+	const ASOWaveDirector* Wave = WaveDirector.Get();
+	const ASOWindDirector* Wind = WindDirector.Get();
+
+	const bool bWave = Wave && Wave->IsWarningActive();
+	const bool bGust = Wind && (Wind->IsWarningActive() || (bGustWarningIncludesActiveGust && Wind->IsGustActive()));
+
+	if (bHasHazardState && bWave == bLastWaveWarning && bGust == bLastGustWarning)
+	{
+		return;
+	}
+
+	bHasHazardState = true;
+	bLastWaveWarning = bWave;
+	bLastGustWarning = bGust;
+	SetHazardWarnings(bWave, bGust);
+}
+
+void USOHUDWidget::UpdateJoinAndPrompt()
+{
+	const USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get();
+	const USOBondGunComponent* Gun = BondGun.Get();
+
+	// 접합 게이지: 기존 E 접합 또는 본드건 분사 진행도 중 진행 중인 쪽을 보여 준다
+	const bool bLegacyJoining = Interaction && Interaction->IsJoining();
+	const bool bBondJoining = Gun && Gun->IsSpraying() && Gun->GetSprayProgress() > 0.f;
+	const bool bJoining = bLegacyJoining || bBondJoining;
+	const float Progress = bLegacyJoining ? Interaction->GetJoinProgress()
+		: (bBondJoining ? Gun->GetSprayProgress() : 0.f);
+
+	if (bJoining != bLastJoining || (bJoining && FMath::Abs(Progress - LastJoinProgress) >= JoinProgressEpsilon))
+	{
+		bLastJoining = bJoining;
+		LastJoinProgress = Progress;
+		OnJoinProgressUpdated(bJoining, Progress);
+	}
+
+	FText Prompt = FText::GetEmpty();
+	if (Interaction)
+	{
+		if (bLegacyJoining)
+		{
+			Prompt = JoinPromptText;
+		}
+		else if (Interaction->GetCarriedMaterial())
+		{
+			Prompt = CarryPromptText;
+		}
+		else if (Gun && Gun->IsEquipped())
+		{
+			if (!Gun->IsSpraying())
+			{
+				Prompt = BondEquippedPromptText;
+			}
+			else
+			{
+				Prompt = Gun->HasSprayTarget() ? BondSprayingPromptText : BondNoTargetPromptText;
+			}
+		}
+		else if (Interaction->IsSupporting())
+		{
+			Prompt = Interaction->IsSupportReachWarningActive() ? SupportReachWarningPromptText : SupportPromptText;
+		}
+	}
+
+	const FString PromptString = Prompt.ToString();
+	if (bHasPrompt && PromptString == LastPrompt)
+	{
+		return;
+	}
+
+	bHasPrompt = true;
+	LastPrompt = PromptString;
+	SetInteractionPrompt(Prompt);
+}
+
+void USOHUDWidget::BindMaterialInteraction(APawn* Pawn)
+{
+	BondGun = IsValid(Pawn) ? Pawn->FindComponentByClass<USOBondGunComponent>() : nullptr;
+
+	USOMaterialInteractionComponent* Interaction = IsValid(Pawn) ? Pawn->FindComponentByClass<USOMaterialInteractionComponent>() : nullptr;
+	MaterialInteraction = Interaction;
+	if (!Interaction)
+	{
+		return;
+	}
+
+	Interaction->OnSupportChanged.AddUniqueDynamic(this, &USOHUDWidget::NativeOnSupportChanged);
+	Interaction->OnSupportReachWarningChanged.AddUniqueDynamic(this, &USOHUDWidget::NativeOnSupportReachWarningChanged);
+	Interaction->OnSupportResumeBlockedByRider.AddUniqueDynamic(this, &USOHUDWidget::NativeOnSupportBlockedByRider);
+	Interaction->OnJoinRejected.AddUniqueDynamic(this, &USOHUDWidget::NativeOnJoinRejected);
+}
+
+void USOHUDWidget::UnbindMaterialInteraction()
+{
+	if (USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get())
+	{
+		Interaction->OnSupportChanged.RemoveDynamic(this, &USOHUDWidget::NativeOnSupportChanged);
+		Interaction->OnSupportReachWarningChanged.RemoveDynamic(this, &USOHUDWidget::NativeOnSupportReachWarningChanged);
+		Interaction->OnSupportResumeBlockedByRider.RemoveDynamic(this, &USOHUDWidget::NativeOnSupportBlockedByRider);
+		Interaction->OnJoinRejected.RemoveDynamic(this, &USOHUDWidget::NativeOnJoinRejected);
+	}
+	MaterialInteraction.Reset();
+	BondGun.Reset();
+}
+
+void USOHUDWidget::PushSupportState()
+{
+	const USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get();
+	OnSupportStateUpdated(
+		Interaction && Interaction->IsSupporting(),
+		Interaction && Interaction->IsSupportReachWarningActive()
+	);
+}
+
+void USOHUDWidget::NativeOnSupportChanged(bool bIsSupporting)
+{
+	PushSupportState();
+}
+
+void USOHUDWidget::NativeOnSupportReachWarningChanged(bool bWarningActive)
+{
+	PushSupportState();
+}
+
+void USOHUDWidget::NativeOnSupportBlockedByRider()
+{
+	OnSupportBlockedByRider();
+}
+
+void USOHUDWidget::NativeOnJoinRejected(EJoinRejectReason Reason)
+{
+	OnJoinRejectedNotice(Reason, GetJoinRejectText(Reason));
 }
 
 void USOHUDWidget::RefreshInventory()
@@ -78,11 +376,29 @@ void USOHUDWidget::RefreshSlot(USOInventoryComponent* Inventory, bool bBackpack,
 		if (!InventorySlot || InventorySlot->IsEmpty())
 		{
 			SetSlot(bBackpack, Index, NAME_None, nullptr, 0);
+			SetSlotInfo(bBackpack, Index, FText::GetEmpty(), -1.f);
+			ApplySlotInfoToWidget(FindSlotWidget(this, bBackpack, Index), FText::GetEmpty(), -1.f);
 			continue;
 		}
 
 		const FSOItemData* Data = Inventory->FindItemData(InventorySlot->ItemID);
-		SetSlot(bBackpack, Index, InventorySlot->ItemID, Data ? Data->Icon.Get() : nullptr, InventorySlot->Quantity);
+
+		// DT_Item에 아이콘이 없으면 대체 아이콘을 보내서 슬롯이 빈 칸처럼 보이지 않게 한다
+		UTexture2D* Icon = Data ? Data->Icon.Get() : nullptr;
+		if (!Icon)
+		{
+			Icon = FallbackItemIcon;
+		}
+		SetSlot(bBackpack, Index, InventorySlot->ItemID, Icon, InventorySlot->Quantity);
+
+		// 이름(없으면 행 이름)과 남은 양 비율
+		const FText DisplayName = (Data && !Data->DisplayName.IsEmpty())
+			? Data->DisplayName : FText::FromName(InventorySlot->ItemID);
+		const float RemainingFraction = (Data && Data->bConsumeRemaining && Data->MaxRemainingAmount > 0)
+			? FMath::Clamp(static_cast<float>(InventorySlot->RemainingAmount) / Data->MaxRemainingAmount, 0.f, 1.f)
+			: -1.f;
+		SetSlotInfo(bBackpack, Index, DisplayName, RemainingFraction);
+		ApplySlotInfoToWidget(FindSlotWidget(this, bBackpack, Index), DisplayName, RemainingFraction);
 	}
 }
 

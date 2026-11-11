@@ -1,15 +1,34 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+// ============================================================================
+// SOMaterialInteractionComponent.h  (캐릭터 쪽 자재 조작)
+//
+// [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
+//   - TryRequestGrab : 잡기 요청을 실제로 보냈는지 반환 (E 한 키로 잡기/접합을 고르기 위함)
+//   - RequestAdjustCarryDistance / Server_AdjustCarryDistance : 마우스 휠 거리 조절
+//   - NotifySupportedMaterialJoined : 본드건 등 다른 경로로 접합됐을 때 지지 상태 정리
+//   - JoinAutoCompleteTimer : 접합 게이지가 차면 서버가 자동 완료
+//   - JoinAimTolerance / JoinAimNormalDotMin : 접합 시작 판정 완화
+//
+// [연결된 곳]
+//   - ASOPlayerCharacter  : E(잡기·놓기·접합), R(지지), Alt(기울기), 휠(거리) 입력을 이 컴포넌트로 보냄
+//   - ASOMaterial         : 서버에서 실제 상태 변경
+//   - USOBondGunComponent : 폼 고정 시 NotifySupportedMaterialJoined 호출
+//   - USOHUDWidget        : 운반·지지·접합 상태를 읽어 안내 표시
+// ============================================================================
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/NetSerialization.h"
 #include "SOMaterialInteractionComponent.generated.h"
 
 class ASOMaterial;
 class ACharacter;
+class UPrimitiveComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSupportChanged, bool, bIsSupporting);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSupportReachWarningChanged, bool, bWarningActive);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSupportResumeBlockedByRider);
 
 class ASOPickupItem;
 class ASOBackpack;
@@ -61,6 +80,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestGrab();
 
+	// 잡기 요청을 서버에 보냈으면 true (조준한 곳에 잡을 판자가 없으면 false)
+	UFUNCTION(BlueprintCallable, Category = "Material")
+	bool TryRequestGrab();
+
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestRelease();
 
@@ -72,6 +95,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestToggleSupport();
 
+	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
+	bool HandleCarryLookInput(float MouseX, float MouseY, bool bRotateKeyDown);
+
+	// 마우스 휠: 들고 있는 판자를 손 앞에서 DeltaCm만큼 멀리(+)/가까이(-). 들고 있지 않으면 무시
+	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
+	void RequestAdjustCarryDistance(float DeltaCm);
+
+	// (서버) 내가 지지하던 판자가 다른 경로(본드건 등)로 접합되었을 때 지지 상태를 정리한다
+	void NotifySupportedMaterialJoined(ASOMaterial* Material);
+
 	UFUNCTION(BlueprintPure, Category = "Material")
 	ASOMaterial* GetSupportedMaterial() const { return SupportedMaterial; }
 
@@ -80,6 +113,15 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Material")
 	FOnSupportChanged OnSupportChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Material|Support")
+	FOnSupportResumeBlockedByRider OnSupportResumeBlockedByRider;
+
+	UPROPERTY(BlueprintAssignable, Category = "Material|Support")
+	FOnSupportReachWarningChanged OnSupportReachWarningChanged;
+
+	UFUNCTION(BlueprintPure, Category = "Material|Support")
+	bool IsSupportReachWarningActive() const { return bSupportReachWarning; }
 
 	UFUNCTION(BlueprintCallable, Category = "Joint")
 	void RequestBeginJoin(USOInventoryComponent* Inventory, int32 SlotIndex);
@@ -110,24 +152,46 @@ protected:
 
 private:
 	UFUNCTION(Server, Reliable)
-	void Server_Grab(ASOMaterial* Material);
+	void Server_Grab(ASOMaterial* Material, FVector_NetQuantize10 RequestedLocalPoint);
 
 	UFUNCTION(Server, Reliable)
 	void Server_Release();
 
-	void TryGrab(ASOMaterial* Material);
+	void TryGrab(ASOMaterial* Material, const FVector* RequestedLocalPoint = nullptr);
 	void ReleaseCarried(bool bForced);
 
 	UFUNCTION(Server, Reliable)
-	void Server_BeginSupport();
+	void Server_ToggleSupport();
 
 	UFUNCTION(Server, Reliable)
-	void Server_EndSupport();
+	void Server_RotateCarry(ASOMaterial* Material, float YawDegrees, float PitchDegrees);
+
+	UFUNCTION(Server, Reliable)
+	void Server_AdjustCarryDistance(ASOMaterial* Material, float DeltaCm);
+
+	void FlushCarryLookInput();
+
+	FVector2D PendingCarryLook = FVector2D::ZeroVector;
+	TWeakObjectPtr<ASOMaterial> PendingCarryLookMaterial;
+	FTimerHandle CarryLookTimer;
+
+	void TryResumeFromSupport();
 
 	void BeginSupport();
 	void EndSupport();
 	void CheckSupportMove();
 	void NotifySupportChanged();
+
+	bool IsGrabPointInRange(const ACharacter& Character, const FVector& Point) const;
+	bool TraceGrabSurface(const FVector& Start, const FVector& End, FHitResult& OutHit) const;
+
+	UFUNCTION(Client, Reliable)
+	void Client_SupportResumeBlockedByRider();
+
+	UFUNCTION()
+	void OnRep_SupportReachWarning();
+
+	void SetSupportReachWarning(bool bNewWarning);
 
 	UFUNCTION()
 	void OnRep_SupportedMaterial();
@@ -149,12 +213,17 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Material")
 	float SupportCheckInterval = 0.25f;
 
-	FVector SupportStartLocation = FVector::ZeroVector;
+	UPROPERTY(ReplicatedUsing = OnRep_SupportReachWarning)
+	bool bSupportReachWarning = false;
+	
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Support", meta = (ClampMin = "0.05", ClampMax = "0.99"))
+	float SupportReachWarningRatio = 0.80f;
+
 	FTimerHandle SupportCheckTimer;
 
 private:
 	UFUNCTION(Server, Reliable)
-	void Server_BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex);
+	void Server_BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex, UPrimitiveComponent* Surface, FVector AimPoint, FVector AimNormal);
 
 	UFUNCTION(Server, Reliable)
 	void Server_CompleteJoin();
@@ -165,7 +234,9 @@ private:
 	UFUNCTION(Client, Reliable)
 	void Client_JoinRejected(EJoinRejectReason Reason);
 
-	void BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex);
+	void BeginJoin(ASOMaterial* Material, USOInventoryComponent* Inventory, int32 SlotIndex, UPrimitiveComponent* Surface, const FVector& AimPoint, const FVector& AimNormal);
+	bool IsActiveJoinContactValid() const;
+	void CheckActiveJoinContact();
 	void CompleteJoin();
 	void CancelJoin();
 	void ClearJoin();
@@ -188,10 +259,25 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Joint")
 	float MaxJoinDistance = 250.f;
 
+	// 접합 시작 시 클라이언트 조준 지점과 서버 재확인 지점의 허용 오차(cm). 이전 12
+	UPROPERTY(EditDefaultsOnly, Category = "Joint")
+	float JoinAimTolerance = 30.f;
+
+	// 클라이언트·서버가 본 면 방향이 이 값 이상 비슷하면 같은 면으로 인정 (0.7 ≈ 45도). 이전 0.98
+	UPROPERTY(EditDefaultsOnly, Category = "Joint")
+	float JoinAimNormalDotMin = 0.7f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Joint")
 	float JoinTimeTolerance = 0.1f;
 
 	TWeakObjectPtr<ASOMaterial> JoinMaterial;
+	TWeakObjectPtr<UPrimitiveComponent> JoinSurface;
+	FVector JoinFacePoint = FVector::ZeroVector;
+	FVector JoinFaceNormal = FVector::ZeroVector;
+	FTimerHandle JoinContactTimer;
+
+	// 홀드 시간이 지나면 CompleteJoin을 자동 호출 (서버)
+	FTimerHandle JoinAutoCompleteTimer;
 	TWeakObjectPtr<USOInventoryComponent> JoinInventory;
 	int32 JoinSlotIndex = INDEX_NONE;
 	int32 JoinEndIndex = INDEX_NONE;
