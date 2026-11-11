@@ -138,6 +138,21 @@ void ASOPlayerCharacter::SetState(ECurrentPlayerState Temp)
 	CharacterState = Temp;
 }
 
+void ASOPlayerCharacter::CancelHeldInteractionInput()
+{
+	bBondSprayHeld = false;
+	bInteractionStartedJoin = false;
+	bCarryRotateHeld = false;
+	if (BondGunComp)
+	{
+		BondGunComp->RequestSpray(false);
+	}
+	if (MaterialInteractionComp)
+	{
+		MaterialInteractionComp->RequestCancelJoin();
+	}
+}
+
 void ASOPlayerCharacter::HandleMoveInput(const FInputActionValue& InValue)
 {
 	if (!IsValid(Controller))

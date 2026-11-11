@@ -101,6 +101,9 @@ protected:
 public:
 	void SetState(ECurrentPlayerState Temp);
 
+	// 입력 차단 시 눌림 상태와 진행 중 요청만 정리한다. 접합 규칙은 컴포넌트가 처리한다.
+	void CancelHeldInteractionInput();
+
 	ECurrentPlayerState GetState() { return CharacterState; }
 
 protected:

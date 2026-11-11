@@ -49,6 +49,10 @@ protected:
 private:
 	UFUNCTION()
 	void Host();
+	UFUNCTION()
+	void HostGameplay();
+	UFUNCTION()
+	void HostShowcase();
 
 	UFUNCTION()
 	void Find();
@@ -64,6 +68,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UButton> HostButton;
+	UPROPERTY()
+	TObjectPtr<UButton> GameplayHostButton;
+	UPROPERTY()
+	TObjectPtr<UButton> ShowcaseHostButton;
 
 	UPROPERTY()
 	TObjectPtr<UButton> FindButton;
