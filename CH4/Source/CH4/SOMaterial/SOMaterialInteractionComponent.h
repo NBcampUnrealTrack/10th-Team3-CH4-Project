@@ -83,6 +83,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
 	bool HandleCarryLookInput(float MouseX, float MouseY, bool bRotateKeyDown);
 
+	// 마우스 휠: 들고 있는 판자를 손 앞에서 DeltaCm만큼 멀리(+)/가까이(-). 들고 있지 않으면 무시
+	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
+	void RequestAdjustCarryDistance(float DeltaCm);
+
+	// (서버) 내가 지지하던 판자가 다른 경로(본드건 등)로 접합되었을 때 지지 상태를 정리한다
+	void NotifySupportedMaterialJoined(ASOMaterial* Material);
+
 	UFUNCTION(BlueprintPure, Category = "Material")
 	ASOMaterial* GetSupportedMaterial() const { return SupportedMaterial; }
 
@@ -143,6 +150,9 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void Server_RotateCarry(ASOMaterial* Material, float YawDegrees, float PitchDegrees);
+
+	UFUNCTION(Server, Reliable)
+	void Server_AdjustCarryDistance(ASOMaterial* Material, float DeltaCm);
 
 	void FlushCarryLookInput();
 
@@ -233,6 +243,14 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Joint")
 	float MaxJoinDistance = 250.f;
+
+	// 접합 시작 시 클라이언트 조준 지점과 서버 재확인 지점의 허용 오차(cm). 이전 12
+	UPROPERTY(EditDefaultsOnly, Category = "Joint")
+	float JoinAimTolerance = 30.f;
+
+	// 클라이언트·서버가 본 면 방향이 이 값 이상 비슷하면 같은 면으로 인정 (0.7 ≈ 45도). 이전 0.98
+	UPROPERTY(EditDefaultsOnly, Category = "Joint")
+	float JoinAimNormalDotMin = 0.7f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Joint")
 	float JoinTimeTolerance = 0.1f;

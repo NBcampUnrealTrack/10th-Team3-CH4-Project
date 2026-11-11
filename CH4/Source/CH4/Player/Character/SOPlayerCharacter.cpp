@@ -11,6 +11,7 @@
 
 #include "SOInventory/SOInventoryComponent.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
+#include "Player/Component/SOBondGunComponent.h"
 
 
 ASOPlayerCharacter::ASOPlayerCharacter()
@@ -37,6 +38,8 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 	GrabPointComp->SetupAttachment(RootComponent);
 	GrabPointComp->SetRelativeLocation(FVector(0.f, 0.f, 40.f));
 	GrabPointComp->ComponentTags.Add(TEXT("GrabPoint"));
+
+	BondGunComp = CreateDefaultSubobject<USOBondGunComponent>(TEXT("BondGunComponent"));
 
 	NormalSpeed = 300.0f;
 	SpeedMulitplier = 1.5f;
@@ -106,6 +109,20 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	{
 		EIC->BindAction(CarryRotateAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleCarryRotateInput);
 		EIC->BindAction(CarryRotateAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleCarryRotateInput);
+	}
+	if (CarryDistanceAction)
+	{
+		EIC->BindAction(CarryDistanceAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleCarryDistanceInput);
+	}
+
+	// 슬롯 선택 키: 배열 순서를 슬롯 번호로 넘긴다
+	for (int32 SlotIndex = 0; SlotIndex < EquipSlotActions.Num(); ++SlotIndex)
+	{
+		if (EquipSlotActions[SlotIndex])
+		{
+			EIC->BindAction(EquipSlotActions[SlotIndex], ETriggerEvent::Started, this,
+				&ASOPlayerCharacter::HandleEquipSlotInput, SlotIndex);
+		}
 	}
 }
 
@@ -204,8 +221,9 @@ void ASOPlayerCharacter::HandleLookInput(const FInputActionValue& InValue)
 
 	// Alt를 누른 채 판자를 들고 있으면 마우스 입력을 판자 회전으로 쓰고 카메라는 고정한다.
 	// HandleCarryLookInput은 들고 있는 판자가 없거나 회전 키가 아니면 false를 돌려준다.
+	// 좌우(X)는 무시하고 위아래(Y)만 판자 기울기로 보낸다
 	if (bCarryRotateHeld && MaterialInteractionComp &&
-		MaterialInteractionComp->HandleCarryLookInput(LookVector.X, LookVector.Y, true))
+		MaterialInteractionComp->HandleCarryLookInput(0.f, bInvertCarryPitch ? -LookVector.Y : LookVector.Y, true))
 	{
 		return;
 	}
@@ -290,6 +308,17 @@ void ASOPlayerCharacter::HandleStopRunInput(const FInputActionValue& InValue)
 
 void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 {
+	// 본드건을 들고 있으면 좌클릭은 등반 대신 본드 분사
+	if (BondGunComp && BondGunComp->IsEquipped())
+	{
+		if (InValue.Get<bool>() && !bBondSprayHeld)
+		{
+			bBondSprayHeld = true;
+			BondGunComp->RequestSpray(true);
+		}
+		return;
+	}
+
 	if (InValue.Get<bool>())
 	{
 		if(HoldingPipeComp->TryGrab())
@@ -319,7 +348,15 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 
 void ASOPlayerCharacter::HandleStopActionInput(const FInputActionValue& InValue)
 {
-
+	// 좌클릭을 떼면 본드 분사 중지
+	if (bBondSprayHeld)
+	{
+		bBondSprayHeld = false;
+		if (BondGunComp)
+		{
+			BondGunComp->RequestSpray(false);
+		}
+	}
 }
 
 void ASOPlayerCharacter::HandlePickupInput(const FInputActionValue & InValue)
@@ -361,6 +398,12 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 			return;
 		}
 
+		// 손이 하나라서, 판자를 잡으려 할 때 본드건은 먼저 내려놓는다 (INDEX_NONE 슬롯 = 해제)
+		if (BondGunComp && BondGunComp->IsEquipped() && !MaterialInteractionComp->IsSupporting())
+		{
+			BondGunComp->RequestToggleEquipSlot(INDEX_NONE);
+		}
+
 		if (MaterialInteractionComp->IsSupporting() || !MaterialInteractionComp->TryRequestGrab())
 		{
 			MaterialInteractionComp->RequestBeginJoinAuto();
@@ -387,6 +430,24 @@ void ASOPlayerCharacter::HandleCarryRotateInput(const FInputActionValue& InValue
 {
 	// Alt를 누르고 있는 동안만 true. 실제 회전은 HandleLookInput에서 처리한다.
 	bCarryRotateHeld = InValue.Get<bool>();
+}
+
+void ASOPlayerCharacter::HandleEquipSlotInput(int32 SlotIndex)
+{
+	// 슬롯 키: 본드가 든 슬롯이면 본드건 장착/해제. 판단은 서버(USOBondGunComponent)가 한다
+	if (BondGunComp)
+	{
+		BondGunComp->RequestToggleEquipSlot(SlotIndex);
+	}
+}
+
+void ASOPlayerCharacter::HandleCarryDistanceInput(const FInputActionValue& InValue)
+{
+	// 휠 값(±1)에 한 칸 거리를 곱해 서버에 요청. 들고 있지 않으면 컴포넌트가 무시한다
+	if (MaterialInteractionComp)
+	{
+		MaterialInteractionComp->RequestAdjustCarryDistance(InValue.Get<float>() * CarryDistanceStep);
+	}
 }
 
 void ASOPlayerCharacter::Server_DoLauch_Implementation(FVector Velocity)

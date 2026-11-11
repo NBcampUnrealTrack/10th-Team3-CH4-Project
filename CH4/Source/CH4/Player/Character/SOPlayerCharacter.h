@@ -15,6 +15,7 @@ class UInputAction;
 class UInputMappingContext;
 class USOInventoryComponent;
 class USOMaterialInteractionComponent;
+class USOBondGunComponent;
 
 UCLASS()
 class CH4_API ASOPlayerCharacter : public ACharacter
@@ -48,6 +49,10 @@ protected:
 	// 높이·위치는 BP_SOPlayerCharacter에서 이 컴포넌트를 옮겨 조정하면 된다.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USceneComponent> GrabPointComp;
+
+	// 본드건: 슬롯 키로 장착, 좌클릭 길게로 판자 끝과 벽·땅 사이에 본드를 뿌려 접합
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USOBondGunComponent> BondGunComp;
 #pragma endregion
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | State")
@@ -115,9 +120,27 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> SupportAction;
 
-	// Left Alt 누르는 동안: 마우스 움직임이 카메라 대신 들고 있는 판자를 회전 (IA_CarryRotate, Boolean)
+	// Left Alt 누르는 동안: 마우스 위아래가 카메라 대신 들고 있는 판자를 기울임 (IA_CarryRotate, Boolean)
+	// 마우스를 위로 올리면 캐릭터 기준 반대쪽 끝이 올라간다. 좌우 회전은 하지 않는다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> CarryRotateAction;
+
+	// 마우스 휠: 들고 있는 판자를 멀리/가까이 (IA_CarryDistance, Axis1D, Mouse Wheel Axis)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> CarryDistanceAction;
+
+	// 휠 한 칸당 거리 변화(cm). 휠을 위로 굴리면 멀어진다 (음수로 두면 반대)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	float CarryDistanceStep = 15.f;
+
+	// Alt 기울이기 방향이 반대로 느껴지면 켠다
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	bool bInvertCarryPitch = false;
+
+	// 슬롯 선택 키. 배열 순서 = 내 인벤토리 슬롯 번호 (0번 = 키 1, 1번 = 키 2)
+	// 접합 아이템(본드)이 든 슬롯을 고르면 본드건 장착, 같은 키를 다시 누르면 해제
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TArray<TObjectPtr<UInputAction>> EquipSlotActions;
 #pragma endregion
 
 protected:
@@ -147,7 +170,14 @@ protected:
 
 	void HandleCarryRotateInput(const FInputActionValue& InValue);
 
+	void HandleCarryDistanceInput(const FInputActionValue& InValue);
+
+	void HandleEquipSlotInput(int32 SlotIndex);
+
 private:
+	// 본드건으로 좌클릭을 누르고 있는지 (뗄 때 분사 중지를 보내기 위해)
+	bool bBondSprayHeld = false;
+
 	// 이번 E 입력이 접합을 시작했는지. 뗄 때 접합 완료/취소를 보낼지 판단한다.
 	bool bInteractionStartedJoin = false;
 

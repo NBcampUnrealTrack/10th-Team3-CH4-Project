@@ -202,6 +202,37 @@ void USOMaterialInteractionComponent::Server_RotateCarry_Implementation(
 	}
 }
 
+void USOMaterialInteractionComponent::RequestAdjustCarryDistance(float DeltaCm)
+{
+	ACharacter* Me = GetOwnerCharacter();
+	ASOMaterial* Material = CarriedMaterial.Get();
+	if (!Me || !Me->IsLocallyControlled() || !IsValid(Material) ||
+		FMath::IsNearlyZero(DeltaCm) || !FMath::IsFinite(DeltaCm))
+	{
+		return;
+	}
+
+	Server_AdjustCarryDistance(Material, DeltaCm);
+}
+
+void USOMaterialInteractionComponent::NotifySupportedMaterialJoined(ASOMaterial* Material)
+{
+	if (GetOwner() && GetOwner()->HasAuthority() && Material && SupportedMaterial.Get() == Material)
+	{
+		EndSupport();
+	}
+}
+
+void USOMaterialInteractionComponent::Server_AdjustCarryDistance_Implementation(
+	ASOMaterial* Material, float DeltaCm)
+{
+	ACharacter* Me = GetOwnerCharacter();
+	if (Me && IsValid(Material) && Material == CarriedMaterial.Get())
+	{
+		Material->AdjustCarryDistance(*Me, DeltaCm);
+	}
+}
+
 void USOMaterialInteractionComponent::RequestBeginJoin(USOInventoryComponent* Inventory, int32 SlotIndex)
 {
 	if (CarriedMaterial || bLocalJoinRequested || IsJoining())
@@ -660,7 +691,8 @@ void USOMaterialInteractionComponent::BeginJoin(
 		return;
 	}
 
-	constexpr double AimTolerance = 12.0;
+	// 클라이언트가 조준한 지점과 서버가 다시 쏜 선의 허용 오차. 관대하게 둔다
+	const double AimTolerance = JoinAimTolerance;
 	const FVector ViewStart = Me->GetPawnViewLocation();
 	const FVector Direction = (AimPoint - ViewStart).GetSafeNormal();
 
@@ -673,7 +705,7 @@ void USOMaterialInteractionComponent::BeginJoin(
 		ServerFace.GetComponent() != Surface ||
 		FVector::DistSquared(ServerFace.ImpactPoint, AimPoint) >
 		FMath::Square(AimTolerance) ||
-		FVector::DotProduct(ServerFace.ImpactNormal, AimNormal.GetSafeNormal()) < 0.98 ||
+		FVector::DotProduct(ServerFace.ImpactNormal, AimNormal.GetSafeNormal()) < JoinAimNormalDotMin ||
 		!Material->IsStaticJointFaceInContact(
 			EndIndex, Surface, ServerFace.ImpactPoint, ServerFace.ImpactNormal, 5.0))
 	{

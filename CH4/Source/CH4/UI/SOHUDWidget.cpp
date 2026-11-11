@@ -7,6 +7,7 @@
 #include "../Player/State/SOPlayerState.h"
 #include "../SOInventory/SOBackpack.h"
 #include "../SOInventory/SOInventoryComponent.h"
+#include "../Player/Component/SOBondGunComponent.h"
 
 namespace
 {
@@ -168,9 +169,14 @@ void USOHUDWidget::UpdateHazards()
 void USOHUDWidget::UpdateJoinAndPrompt()
 {
 	const USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get();
+	const USOBondGunComponent* Gun = BondGun.Get();
 
-	const bool bJoining = Interaction && Interaction->IsJoining();
-	const float Progress = bJoining ? Interaction->GetJoinProgress() : 0.f;
+	// 접합 게이지: 기존 E 접합 또는 본드건 분사 진행도 중 진행 중인 쪽을 보여 준다
+	const bool bLegacyJoining = Interaction && Interaction->IsJoining();
+	const bool bBondJoining = Gun && Gun->IsSpraying() && Gun->GetSprayProgress() > 0.f;
+	const bool bJoining = bLegacyJoining || bBondJoining;
+	const float Progress = bLegacyJoining ? Interaction->GetJoinProgress()
+		: (bBondJoining ? Gun->GetSprayProgress() : 0.f);
 
 	if (bJoining != bLastJoining || (bJoining && FMath::Abs(Progress - LastJoinProgress) >= JoinProgressEpsilon))
 	{
@@ -182,13 +188,24 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 	FText Prompt = FText::GetEmpty();
 	if (Interaction)
 	{
-		if (bJoining)
+		if (bLegacyJoining)
 		{
 			Prompt = JoinPromptText;
 		}
 		else if (Interaction->GetCarriedMaterial())
 		{
 			Prompt = CarryPromptText;
+		}
+		else if (Gun && Gun->IsEquipped())
+		{
+			if (!Gun->IsSpraying())
+			{
+				Prompt = BondEquippedPromptText;
+			}
+			else
+			{
+				Prompt = Gun->HasSprayTarget() ? BondSprayingPromptText : BondNoTargetPromptText;
+			}
 		}
 		else if (Interaction->IsSupporting())
 		{
@@ -209,6 +226,8 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 
 void USOHUDWidget::BindMaterialInteraction(APawn* Pawn)
 {
+	BondGun = IsValid(Pawn) ? Pawn->FindComponentByClass<USOBondGunComponent>() : nullptr;
+
 	USOMaterialInteractionComponent* Interaction = IsValid(Pawn) ? Pawn->FindComponentByClass<USOMaterialInteractionComponent>() : nullptr;
 	MaterialInteraction = Interaction;
 	if (!Interaction)
@@ -232,6 +251,7 @@ void USOHUDWidget::UnbindMaterialInteraction()
 		Interaction->OnJoinRejected.RemoveDynamic(this, &USOHUDWidget::NativeOnJoinRejected);
 	}
 	MaterialInteraction.Reset();
+	BondGun.Reset();
 }
 
 void USOHUDWidget::PushSupportState()

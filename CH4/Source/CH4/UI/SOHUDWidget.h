@@ -69,7 +69,7 @@ protected:
 
 	// 키 안내는 SOPlayerCharacter의 입력 배치(E 토글, R 지지, Alt 회전)와 맞춰야 한다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt", "E 놓기 · R 지지 · Alt+마우스 회전");
+	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt", "E 놓기 · R 지지 · 휠 거리 · Alt+마우스 기울이기");
 
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	FText JoinPromptText = NSLOCTEXT("SOHUD", "JoinPrompt", "접합 중... E를 계속 누르세요");
@@ -77,6 +77,18 @@ protected:
 	// 지지 중일 때 프롬프트. 비워 두면 표시하지 않는다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	FText SupportPromptText = NSLOCTEXT("SOHUD", "SupportPrompt", "지지 중 · E 길게 접합 · R 다시 들기");
+
+	// 본드건 장착 중 (분사 전)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText BondEquippedPromptText = NSLOCTEXT("SOHUD", "BondEquippedPrompt", "좌클릭 길게: 판자와 벽·바닥이 만나는 곳에 폼 · 같은 슬롯 키로 해제");
+
+	// 본드를 뿌리는데 접합할 이음새가 아닐 때
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText BondNoTargetPromptText = NSLOCTEXT("SOHUD", "BondNoTargetPrompt", "판자와 벽·바닥이 만나는 곳을 조준하세요");
+
+	// 이음새에 본드를 뿌리는 중
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText BondSprayingPromptText = NSLOCTEXT("SOHUD", "BondSprayingPrompt", "본드 뿌리는 중...");
 
 	// 지지 중 판자에서 너무 멀어졌을 때 프롬프트 (SupportPromptText 대신 표시)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
@@ -119,6 +131,7 @@ private:
 	TWeakObjectPtr<USOInventoryComponent> PlayerInventory;
 	TWeakObjectPtr<USOInventoryComponent> BackpackInventory;
 	TWeakObjectPtr<USOMaterialInteractionComponent> MaterialInteraction;
+	TWeakObjectPtr<class USOBondGunComponent> BondGun;
 
 	TWeakObjectPtr<ASOWaveDirector> WaveDirector;
 	TWeakObjectPtr<ASOWindDirector> WindDirector;

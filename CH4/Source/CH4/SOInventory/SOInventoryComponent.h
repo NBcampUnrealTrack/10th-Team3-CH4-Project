@@ -97,6 +97,11 @@ public:
 	bool CanConsumeForJoint(int32 SlotIndex) const;
 	bool ConsumeForJoint(int32 SlotIndex);
 
+	// 남은 양(RemainingAmount)을 쓰는 아이템(본드 등)을 Amount만큼 조금씩 쓴다. 본드건 분사용
+	// 남은 양이 0이 되면 같은 슬롯의 다음 개수로 넘어가고, 다 쓰면 슬롯을 비운다
+	bool CanConsumeRemainingAmount(int32 SlotIndex, int32 Amount) const;
+	bool ConsumeRemainingAmount(int32 SlotIndex, int32 Amount);
+
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
 	void Server_BeginDrag(USOInventoryComponent* SourceInventory, int32 SourceSlot);
 
