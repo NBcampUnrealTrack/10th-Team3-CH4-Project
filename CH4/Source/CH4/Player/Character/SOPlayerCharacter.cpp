@@ -9,6 +9,9 @@
 #include "EnhancedInputSubsystems.h"
 #include "Components/CapsuleComponent.h"
 
+#include "SOInventory/SOInventoryComponent.h"
+#include "SOMaterial/SOMaterialInteractionComponent.h"
+
 
 ASOPlayerCharacter::ASOPlayerCharacter()
 {
@@ -24,6 +27,8 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 
 	ParkourComp = CreateDefaultSubobject<USOParkourComponent>(TEXT("ParkourComponent"));
 	HoldingPipeComp = CreateDefaultSubobject<USOHoldingPipeComponent>(TEXT("HoldingPipeComponent"));
+	InventoryComp = CreateDefaultSubobject<USOInventoryComponent>(TEXT("InventoryComponent"));
+	MaterialInteractionComp = CreateDefaultSubobject<USOMaterialInteractionComponent>(TEXT("MaterialInteractionComponent"));
 
 	NormalSpeed = 300.0f;
 	SpeedMulitplier = 1.5f;
@@ -78,6 +83,11 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	EIC->BindAction(ActionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleStopActionInput);
 
 	EIC->BindAction(PickupAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandlePickupInput);
+
+	EIC->BindAction(InventoryAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleInventoryInput);
+
+	EIC->BindAction(InteractionAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleInteractionInput);
+	EIC->BindAction(InteractionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleInteractionInput);
 }
 
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
@@ -287,6 +297,38 @@ void ASOPlayerCharacter::HandleStopActionInput(const FInputActionValue& InValue)
 void ASOPlayerCharacter::HandlePickupInput(const FInputActionValue & InValue)
 {
 	UE_LOG(LogTemp, Warning, TEXT("Pickup"));
+	if (!InventoryComp)
+	{
+		return;
+	}
+
+	InventoryComp->RequestPickup();
+	InventoryComp->RequestEquipBackpack();
+	
+}
+
+void ASOPlayerCharacter::HandleInventoryInput(const FInputActionValue& InValue)
+{
+	float Index = InValue.Get<bool>();
+}
+
+void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue)
+{
+	if (!MaterialInteractionComp)
+	{
+		return;
+	}
+	bool Check = InValue.Get<bool>();
+	if (Check)
+	{
+		MaterialInteractionComp->RequestBeginJoinAuto();
+		MaterialInteractionComp->RequestGrab();
+	}
+	else
+	{
+		MaterialInteractionComp->RequestCancelJoin();
+		MaterialInteractionComp->RequestCompleteJoin();
+	}
 }
 
 void ASOPlayerCharacter::Server_DoLauch_Implementation(FVector Velocity)
