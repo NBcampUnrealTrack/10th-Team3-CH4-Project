@@ -270,6 +270,7 @@ void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 			SOPS->SetbIsClimb(false);
 			SOPS->StartRegenStamina();
+			HoldingPipeComp->ExitPipe();
 			SetState(ECurrentPlayerState::Idle);
 		}
 		else

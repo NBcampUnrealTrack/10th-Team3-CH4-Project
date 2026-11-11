@@ -11,6 +11,8 @@
 USOExtendHandComponent::USOExtendHandComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+
+	SetIsReplicatedByDefault(true);
 }
 
 
