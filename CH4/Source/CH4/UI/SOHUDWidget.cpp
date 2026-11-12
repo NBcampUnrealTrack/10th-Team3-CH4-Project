@@ -158,6 +158,7 @@ void USOHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	UpdateStamina();
 	UpdateHazards();
 	UpdateJoinAndPrompt();
+	UpdateTeammateBackpack();
 }
 
 void USOHUDWidget::NativeDestruct()
@@ -402,7 +403,85 @@ void USOHUDWidget::SetBackpackOpen(bool bOpen)
 	const USOInventoryComponent* Inventory = PlayerInventory.Get();
 	const bool bHasBackpack = Inventory && IsValid(Inventory->GetEquippedBackpack());
 	bBackpackOpen = bOpen && bHasBackpack;
+
+	// 패널은 하나라서 내 배낭을 열고 닫을 때 팀원 배낭은 닫는다 (Tab으로 팀원 배낭도 닫힘)
+	bViewingTeammateBackpack = false;
+	TeammateBackpackInventory.Reset();
+	TeammatePawn.Reset();
+
 	RefreshInventory();
+}
+
+void USOHUDWidget::OpenTeammateBackpack(APawn* Teammate)
+{
+	const USOInventoryComponent* TeammateInventory = Teammate ? Teammate->FindComponentByClass<USOInventoryComponent>() : nullptr;
+	ASOBackpack* Backpack = TeammateInventory ? TeammateInventory->GetEquippedBackpack() : nullptr;
+	USOInventoryComponent* BackpackInv = IsValid(Backpack) ? Backpack->GetInventoryComponent() : nullptr;
+	if (!BackpackInv)
+	{
+		return;
+	}
+
+	bBackpackOpen = false;
+	bViewingTeammateBackpack = true;
+	TeammateBackpackInventory = BackpackInv;
+	TeammatePawn = Teammate;
+	RefreshInventory();
+}
+
+void USOHUDWidget::CloseTeammateBackpack()
+{
+	if (!bViewingTeammateBackpack)
+	{
+		return;
+	}
+
+	bViewingTeammateBackpack = false;
+	TeammateBackpackInventory.Reset();
+	TeammatePawn.Reset();
+	RefreshInventory();
+
+	if (ASOPlayerController* PC = Cast<ASOPlayerController>(GetOwningPlayer()))
+	{
+		PC->ApplyGameInputMode();
+	}
+}
+
+void USOHUDWidget::UpdateTeammateBackpack()
+{
+	if (!bViewingTeammateBackpack)
+	{
+		return;
+	}
+
+	// 팀원이 나가거나 배낭이 사라졌으면 약참조가 비어 있다
+	USOInventoryComponent* BackpackInv = TeammateBackpackInventory.Get();
+	if (!BackpackInv)
+	{
+		CloseTeammateBackpack();
+		return;
+	}
+
+	const APawn* Teammate = TeammatePawn.Get();
+	const APawn* MyPawn = GetOwningPlayerPawn();
+	const USOInventoryComponent* TeammateInventory = Teammate ? Teammate->FindComponentByClass<USOInventoryComponent>() : nullptr;
+	const ASOBackpack* Backpack = TeammateInventory ? TeammateInventory->GetEquippedBackpack() : nullptr;
+	const USOInventoryComponent* MyInventory = PlayerInventory.Get();
+
+	// 팀원이 배낭을 벗었거나 다른 배낭으로 바뀌었으면 닫는다
+	bool bKeepOpen = MyPawn && MyInventory && IsValid(Backpack) && Backpack->GetInventoryComponent() == BackpackInv;
+
+	// 서버가 허용하는 거리(CanAccessInventory)를 벗어나면 닫는다. 같은 기준이라 열려 있는 동안은 드래그가 서버에서 거절되지 않는다
+	if (bKeepOpen)
+	{
+		const float MaxDistance = MyInventory->GetMaxBackpackAccessDistance();
+		bKeepOpen = FVector::Dist(MyPawn->GetActorLocation(), Backpack->GetActorLocation()) <= MaxDistance;
+	}
+
+	if (!bKeepOpen)
+	{
+		CloseTeammateBackpack();
+	}
 }
 
 void USOHUDWidget::RefreshInventory()
@@ -449,7 +528,21 @@ void USOHUDWidget::RefreshInventory()
 	{
 		// 배낭 전용 패널을 쓰면 HUD 안의 예전 배낭 슬롯은 숨긴다
 		SetBackpackVisible(false);
-		UpdateBackpackPanel(NewBackpackInventory, bShowBackpack);
+
+		if (bViewingTeammateBackpack)
+		{
+			// E로 연 팀원 배낭. 팀원 배낭 내용이 바뀌면 패널이 직접 다시 그린다 (SetInventory에서 바인딩)
+			const APawn* Teammate = TeammatePawn.Get();
+			const APlayerState* TeammatePS = Teammate ? Teammate->GetPlayerState() : nullptr;
+			UpdateBackpackPanel(TeammateBackpackInventory.Get(), true, TeammateBackpackTitleText,
+				TeammatePS ? FText::FromString(TeammatePS->GetPlayerName()) : FText::GetEmpty());
+		}
+		else
+		{
+			const APlayerState* PS = GetOwningPlayerState();
+			UpdateBackpackPanel(NewBackpackInventory, bShowBackpack, BackpackTitleText,
+				PS ? FText::FromString(PS->GetPlayerName()) : FText::GetEmpty());
+		}
 	}
 	else
 	{
@@ -522,7 +615,7 @@ void USOHUDWidget::UnbindInventory()
 	BackpackInventory.Reset();
 }
 
-void USOHUDWidget::UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool bShow)
+void USOHUDWidget::UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool bShow, const FText& Title, const FText& OwnerName)
 {
 	if (!BackpackPanel)
 	{
@@ -538,8 +631,6 @@ void USOHUDWidget::UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool 
 		BackpackPanel->AddToViewport(BackpackPanelZOrder);
 	}
 
-	const APlayerState* PS = GetOwningPlayerState();
-	BackpackPanel->SetInventory(BackpackInv, BackpackTitleText,
-		PS ? FText::FromString(PS->GetPlayerName()) : FText::GetEmpty());
+	BackpackPanel->SetInventory(BackpackInv, Title, OwnerName);
 	BackpackPanel->SetPanelOpen(bShow);
 }

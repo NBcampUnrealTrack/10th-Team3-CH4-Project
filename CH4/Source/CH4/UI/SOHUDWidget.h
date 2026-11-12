@@ -63,8 +63,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "SO|HUD")
 	void SetBackpackOpen(bool bOpen);
 
+	// 내 배낭이든 팀원 배낭이든 배낭 패널이 열려 있는지 (열려 있으면 커서 표시·시점 고정)
 	UFUNCTION(BlueprintPure, Category = "SO|HUD")
-	bool IsBackpackOpen() const { return bBackpackOpen; }
+	bool IsBackpackOpen() const { return bBackpackOpen || IsViewingTeammateBackpack(); }
+
+	// E: 팀원이 멘 배낭을 같은 패널로 연다. 멀어지거나 팀원이 배낭을 벗으면 자동으로 닫힌다
+	void OpenTeammateBackpack(APawn* Teammate);
+	void CloseTeammateBackpack();
+
+	UFUNCTION(BlueprintPure, Category = "SO|HUD")
+	bool IsViewingTeammateBackpack() const { return bViewingTeammateBackpack; }
 
 protected:
 	virtual void NativeConstruct() override;
@@ -152,6 +160,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Backpack")
 	FText BackpackTitleText = NSLOCTEXT("SOHUD", "BackpackTitle", "내 배낭");
 
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Backpack")
+	FText TeammateBackpackTitleText = NSLOCTEXT("SOHUD", "TeammateBackpackTitle", "팀원 배낭");
+
 	// 아이템 데이터(DT_Item)에 Icon이 비어 있을 때 슬롯에 대신 보여 줄 아이콘.
 	// 비어 있으면 슬롯이 빈 칸처럼 보여서, 기본값으로 엔진 기본 텍스처를 넣어 둔다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Slot")
@@ -214,7 +225,17 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class USOBackpackPanelWidget> BackpackPanel;
 
-	void UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool bShow);
+	void UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool bShow, const FText& Title, const FText& OwnerName);
+
+	// 팀원 배낭을 열어 두었는지. 약참조가 만료돼도 패널을 닫을 수 있게 따로 둔다
+	bool bViewingTeammateBackpack = false;
+
+	// 열어 둔 팀원 배낭과 그 주인
+	TWeakObjectPtr<USOInventoryComponent> TeammateBackpackInventory;
+	TWeakObjectPtr<APawn> TeammatePawn;
+
+	// 매 틱: 팀원이 멀어지거나 배낭을 벗으면 팀원 배낭 패널을 닫는다
+	void UpdateTeammateBackpack();
 
 	// 손(키 4·5)에 본드건 충전용 아이템을 들고 있는지
 	bool IsHoldingRefillItem() const;

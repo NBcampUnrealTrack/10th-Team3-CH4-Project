@@ -6,7 +6,11 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
+#include "SOInventory/SOBackpack.h"
+#include "SOInventory/SOInventoryComponent.h"
 #include "InputMappingContext.h"
 #include "UI/SOHUDWidget.h"
 #include "UI/SOPauseMenuWidget.h"
@@ -202,6 +206,79 @@ void ASOPlayerController::ToggleBackpackPanel()
 
 	HUDWidget->SetBackpackOpen(!HUDWidget->IsBackpackOpen());
 	ApplyGameInputMode();
+}
+
+bool ASOPlayerController::TryToggleTeammateBackpack()
+{
+	if (!IsLocalController() || !HUDWidget || IsPauseMenuOpen())
+	{
+		return false;
+	}
+
+	// 이미 팀원 배낭을 보고 있으면 E로 닫는다
+	if (HUDWidget->IsViewingTeammateBackpack())
+	{
+		HUDWidget->CloseTeammateBackpack();
+		return true;
+	}
+
+	APawn* MyPawn = GetPawn();
+	const USOInventoryComponent* MyInventory = MyPawn ? MyPawn->FindComponentByClass<USOInventoryComponent>() : nullptr;
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!MyInventory || !GameState)
+	{
+		return false;
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector ViewDir = ViewRotation.Vector();
+
+	const float MaxDistance = MyInventory->GetMaxBackpackAccessDistance();
+	const float MinDot = FMath::Cos(FMath::DegreesToRadians(TeammateBackpackAimAngle));
+
+	// 접근 거리 안에서 배낭을 멘 팀원 중 화면 중앙에 가장 가까운 사람
+	APawn* BestTeammate = nullptr;
+	float BestDot = MinDot;
+	for (const APlayerState* PS : GameState->PlayerArray)
+	{
+		APawn* Other = PS ? PS->GetPawn() : nullptr;
+		if (!Other || Other == MyPawn)
+		{
+			continue;
+		}
+
+		const USOInventoryComponent* OtherInventory = Other->FindComponentByClass<USOInventoryComponent>();
+		const ASOBackpack* Backpack = OtherInventory ? OtherInventory->GetEquippedBackpack() : nullptr;
+		if (!IsValid(Backpack))
+		{
+			continue;
+		}
+
+		// 거리는 서버(CanAccessInventory)와 같은 기준: 내 위치 ↔ 배낭 위치
+		if (FVector::Dist(MyPawn->GetActorLocation(), Backpack->GetActorLocation()) > MaxDistance)
+		{
+			continue;
+		}
+
+		const float Dot = FVector::DotProduct(ViewDir, (Other->GetActorLocation() - ViewLocation).GetSafeNormal());
+		if (Dot >= BestDot)
+		{
+			BestDot = Dot;
+			BestTeammate = Other;
+		}
+	}
+
+	if (!BestTeammate)
+	{
+		return false;
+	}
+
+	HUDWidget->OpenTeammateBackpack(BestTeammate);
+	ApplyGameInputMode();
+	return HUDWidget->IsViewingTeammateBackpack();
 }
 
 void ASOPlayerController::ApplyGameInputMode()

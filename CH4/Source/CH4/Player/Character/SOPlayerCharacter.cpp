@@ -12,6 +12,7 @@
 #include "SOInventory/SOInventoryComponent.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
 #include "Player/Component/SOBondGunComponent.h"
+#include "UI/SOHUDWidget.h"
 
 
 ASOPlayerCharacter::ASOPlayerCharacter()
@@ -537,6 +538,15 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 		return;
 	}
 
+	// 팀원 배낭을 열어 둔 상태면 E로 닫는다
+	ASOPlayerController* PC = Cast<ASOPlayerController>(Controller);
+	const USOHUDWidget* HUD = PC ? PC->GetHUDWidget() : nullptr;
+	if (HUD && HUD->IsViewingTeammateBackpack())
+	{
+		PC->TryToggleTeammateBackpack();
+		return;
+	}
+
 	// [보류] 손으로 지지 중이면 손 놓기
 	// if (MaterialInteractionComp->IsSupporting())
 	// {
@@ -551,7 +561,13 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 		return;
 	}
 
-	// 잡을 판자가 없으면 아이템 줍기·배낭 메기 (예전 F 키 동작)
+	// 앞에 배낭을 멘 팀원이 있으면 그 배낭을 연다 (드래그로 아이템 주고받기)
+	if (PC && PC->TryToggleTeammateBackpack())
+	{
+		return;
+	}
+
+	// 잡을 판자도 팀원 배낭도 없으면 아이템 줍기·배낭 메기 (예전 F 키 동작)
 	if (InventoryComp)
 	{
 		InventoryComp->RequestPickup();
