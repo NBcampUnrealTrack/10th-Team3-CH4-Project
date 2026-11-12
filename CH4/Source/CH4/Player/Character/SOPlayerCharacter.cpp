@@ -300,7 +300,7 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 		{
 			if (GetCharacterMovement())
 			{
-				GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
+				SetSprint(true);
 				SetState(ECurrentPlayerState::Run);
 				PS->StartDrain(20.0f);
 			}
@@ -309,7 +309,7 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 		{
 			if (GetCharacterMovement())
 			{
-				GetCharacterMovement()->MaxWalkSpeed = NormalSpeed;
+				SetSprint(false);
 				SetState(ECurrentPlayerState::Wake);
 				PS->StartRegenStamina();
 			}
@@ -486,6 +486,23 @@ void ASOPlayerCharacter::Server_DoLauch_Implementation(FVector Velocity)
 	LaunchCharacter(Velocity, false, true);
 }
 
+void ASOPlayerCharacter::SetSprint(bool Temp)
+{
+	ApplySprint(Temp);
 
+	if (!HasAuthority())
+	{
+		Server_SetSprint(Temp);
+	}
+}
 
+void ASOPlayerCharacter::ApplySprint(bool Temp)
+{
+	GetCharacterMovement()->MaxWalkSpeed = Temp ? RunSpeed : NormalSpeed;
+}
+
+void ASOPlayerCharacter::Server_SetSprint_Implementation(bool Temp)
+{
+	ApplySprint(Temp);
+}
 

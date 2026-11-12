@@ -82,10 +82,10 @@ void USOExtendHandComponent::SetbIsGrabbing(bool Temp)
 void USOExtendHandComponent::CravingPlayer(ACharacter* OtherActor)
 {
 	FVector Dir = OwnerActor->GetActorLocation() - OtherActor->GetActorLocation();
-	Dir.Z = 0.0f;
+	//Dir.Z = 0.0f;
 	Dir = Dir.GetSafeNormal();
 
-	const float PullStrength = 250.0f;
+	const float PullStrength = 500.0f;
 	const float UpForce = 300.0f;
 
 	OtherActor->LaunchCharacter(Dir * PullStrength + FVector(0, 0, UpForce), true, true);

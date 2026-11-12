@@ -226,6 +226,13 @@ protected:
 	bool IsPipeInFront();
 
 
+	void SetSprint(bool Temp);
+
+	void ApplySprint(bool Temp);
+
 	UFUNCTION(Server, Reliable)
 	void Server_DoLauch(FVector Velocity);
+	
+	UFUNCTION(Server, Reliable)
+	void Server_SetSprint(bool Temp);
 };
