@@ -486,6 +486,17 @@ void USOInventoryComponent::Server_DropSlot_Implementation(USOInventoryComponent
 	SourceInventory->RemoveFromSlot(SourceSlot, Quantity);
 }
 
+void USOInventoryComponent::Server_DropOwnSlot_Implementation(int32 SlotIndex)
+{
+	// 드래그 버리기(Server_DropSlot)는 드래그 잠금이 걸린 슬롯만 받으므로, 여기서 잠그고 같은 처리를 재사용한다
+	APlayerState* Me = GetOwnerPlayerState();
+	if (!Me || !TryLockSlot(SlotIndex, EInventoryLockType::Drag, Me))
+	{
+		return;
+	}
+	Server_DropSlot_Implementation(this, SlotIndex);
+}
+
 bool USOInventoryComponent::CanAccessInventory(const USOInventoryComponent* Inventory) const
 {
 	if (!Inventory)

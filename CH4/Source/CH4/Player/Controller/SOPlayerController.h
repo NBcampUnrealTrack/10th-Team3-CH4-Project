@@ -54,6 +54,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "SO|UI")
 	void ClosePauseMenu();
 
+	// Tab: 내 배낭 패널 (배낭 슬롯은 이걸 열었을 때만 보이고 다룰 수 있다)
+	UFUNCTION(BlueprintPure, Category = "SO|UI")
+	bool IsBackpackPanelOpen() const;
+
+	UFUNCTION(BlueprintCallable, Category = "SO|UI")
+	void ToggleBackpackPanel();
+
+	// 배낭 패널이 열려 있으면 게임+UI(커서 보임), 아니면 게임 전용으로 입력 모드를 맞춘다
+	void ApplyGameInputMode();
+
 	virtual void SetPawn(APawn* InPawn) override;
 	virtual void ReceivedPlayer() override;
 

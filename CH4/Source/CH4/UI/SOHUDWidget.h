@@ -59,6 +59,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "SO|HUD")
 	static FText GetJoinRejectText(EJoinRejectReason Reason);
 
+	// Tab 배낭 패널. 배낭을 메고 있을 때만 열린다. 배낭 슬롯은 열려 있을 때만 보인다 (SetBackpackVisible)
+	UFUNCTION(BlueprintCallable, Category = "SO|HUD")
+	void SetBackpackOpen(bool bOpen);
+
+	UFUNCTION(BlueprintPure, Category = "SO|HUD")
+	bool IsBackpackOpen() const { return bBackpackOpen; }
+
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -95,20 +102,28 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "SO|HUD|Material")
 	void OnJoinRejectedNotice(EJoinRejectReason Reason, const FText& Message);
 
-	// 키 안내는 SOPlayerCharacter의 입력 배치(E 토글, R 지지, Alt 회전)와 맞춰야 한다
+	// 키 안내는 SOPlayerCharacter의 입력 배치(E 상호작용, 1~5 손 슬롯, 우클릭 기울이기)와 맞춰야 한다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt", "E 놓기 · R 지지 · 휠 거리 · Alt+마우스 기울이기");
+	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt2", "E 놓기 · 휠 거리 · 우클릭+마우스 기울이기");
 
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	FText JoinPromptText = NSLOCTEXT("SOHUD", "JoinPrompt", "접합 중... E를 계속 누르세요");
 
 	// 지지 중일 때 프롬프트. 비워 두면 표시하지 않는다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText SupportPromptText = NSLOCTEXT("SOHUD", "SupportPrompt", "지지 중 · E 길게 접합 · R 다시 들기");
+	FText SupportPromptText = NSLOCTEXT("SOHUD", "SupportPrompt", "손으로 잡는 중 (스태미나 소모) · E 손 놓기");
 
 	// 본드건 장착 중 (분사 전)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText BondEquippedPromptText = NSLOCTEXT("SOHUD", "BondEquippedPrompt", "좌클릭 길게: 판자와 벽·바닥이 만나는 곳에 폼 · 같은 슬롯 키로 해제");
+	FText BondEquippedPromptText = NSLOCTEXT("SOHUD", "BondEquippedPrompt2", "좌클릭 길게: 판자와 벽·바닥이 만나는 곳에 폼 · 1 빈손");
+
+	// 본드건 탄창이 비었을 때
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText BondEmptyPromptText = NSLOCTEXT("SOHUD", "BondEmptyPrompt", "본드가 없어요 · 본드 아이템을 4·5로 들고 좌클릭해 충전");
+
+	// 본드 아이템을 손에 들었을 때 (뒤에 본드건 탄창 잔량이 붙는다)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText BondRefillPromptText = NSLOCTEXT("SOHUD", "BondRefillPrompt", "좌클릭: 본드건 충전");
 
 	// 본드를 뿌리는데 접합할 이음새가 아닐 때
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
@@ -125,6 +140,17 @@ protected:
 	// 돌풍 경고에 돌풍 진행 중 상태도 포함할지
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Hazard")
 	bool bGustWarningIncludesActiveGust = true;
+
+	// Tab으로 여는 배낭 전용 패널 (WBP_SOBackpackPanel). 비워 두면 예전처럼 HUD 안의 배낭 슬롯(BaseSlot_3~6)을 쓴다
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Backpack")
+	TSubclassOf<class USOBackpackPanelWidget> BackpackPanelClass;
+
+	// 배낭 패널을 화면에 올릴 순서. HUD(0)보다 위, 일시정지 메뉴(100)보다 아래
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Backpack")
+	int32 BackpackPanelZOrder = 10;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Backpack")
+	FText BackpackTitleText = NSLOCTEXT("SOHUD", "BackpackTitle", "내 배낭");
 
 	// 아이템 데이터(DT_Item)에 Icon이 비어 있을 때 슬롯에 대신 보여 줄 아이콘.
 	// 비어 있으면 슬롯이 빈 칸처럼 보여서, 기본값으로 엔진 기본 텍스처를 넣어 둔다
@@ -180,4 +206,16 @@ private:
 	float LastJoinProgress = -1.f;
 	FString LastPrompt;
 	bool bHasPrompt = false;
+
+	// Tab으로 배낭 패널을 열었는지
+	bool bBackpackOpen = false;
+
+	// BackpackPanelClass로 만든 배낭 패널 (처음 필요할 때 생성)
+	UPROPERTY(Transient)
+	TObjectPtr<class USOBackpackPanelWidget> BackpackPanel;
+
+	void UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool bShow);
+
+	// 손(키 4·5)에 본드건 충전용 아이템을 들고 있는지
+	bool IsHoldingRefillItem() const;
 };

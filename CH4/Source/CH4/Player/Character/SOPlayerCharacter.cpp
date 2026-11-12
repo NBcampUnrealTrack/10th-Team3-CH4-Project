@@ -56,7 +56,80 @@ void ASOPlayerCharacter::BeginPlay()
 	Super::BeginPlay();
 
 	SetState(ECurrentPlayerState::Idle);
+
+	// [보류] 손으로 지지(R) 기능은 키 배치 개편으로 빠짐 (혼자 접합 불가 = 협동 규칙). 다시 쓸 때 주석 해제
+	// 지지 시작/종료를 받아 스태미나 소모·이동 잠금을 처리 (서버·클라 모두 알림이 오지만 소유자만 처리)
+	// if (MaterialInteractionComp)
+	// {
+	// 	MaterialInteractionComp->OnSupportChanged.AddUniqueDynamic(this, &ASOPlayerCharacter::HandleSupportChanged);
+	// }
 }
+
+#pragma region Support
+// [보류] 손으로 지지(R) 기능. 키 배치 개편으로 빠져서 통째로 주석 처리. 다시 쓸 때 헤더 선언과 함께 주석 해제
+/*
+bool ASOPlayerCharacter::IsSupportingMaterial() const
+{
+	return MaterialInteractionComp && MaterialInteractionComp->IsSupporting();
+}
+
+void ASOPlayerCharacter::HandleSupportChanged(bool bIsSupporting)
+{
+	// 스태미나는 각 플레이어 PC(소유자)에서 계산되므로 소유자만 처리한다
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+
+	ASOPlayerState* PS = GetPlayerState<ASOPlayerState>();
+	FTimerManager& Timers = GetWorldTimerManager();
+
+	if (bIsSupporting)
+	{
+		// 잡는 순간 멈춘다. 이후에는 HandleMoveInput / HandleJumpInput이 입력을 막는다
+		GetCharacterMovement()->StopMovementImmediately();
+
+		if (PS)
+		{
+			PS->SetbIsSupporting(true);
+			PS->ChangeDrain(SupportStaminaDrainPerSec);
+		}
+		Timers.SetTimer(SupportStaminaTimer, this, &ASOPlayerCharacter::CheckSupportStamina, 0.1f, true);
+	}
+	else
+	{
+		Timers.ClearTimer(SupportStaminaTimer);
+		if (PS)
+		{
+			PS->SetbIsSupporting(false);
+			PS->StartRegenStamina();
+		}
+	}
+}
+
+void ASOPlayerCharacter::CheckSupportStamina()
+{
+	ASOPlayerState* PS = GetPlayerState<ASOPlayerState>();
+	if (!PS || !IsSupportingMaterial())
+	{
+		GetWorldTimerManager().ClearTimer(SupportStaminaTimer);
+		return;
+	}
+
+	// 스태미나가 다 떨어지면 손을 놓친다 (판자는 고정점이 없으면 떨어짐)
+	if (PS->GetCurrentStamina() <= 0.f)
+	{
+		GetWorldTimerManager().ClearTimer(SupportStaminaTimer);
+		MaterialInteractionComp->RequestReleaseSupport();
+		return;
+	}
+
+	// 달리기 키를 뗄 때 등 다른 코드가 회복으로 바꿔도 지지 중에는 계속 소모되게 유지
+	// (ChangeDrain은 같은 값으로 이미 소모 중이면 아무것도 하지 않는다)
+	PS->ChangeDrain(SupportStaminaDrainPerSec);
+}
+*/
+#pragma endregion
 
 void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
@@ -101,10 +174,11 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	EIC->BindAction(InteractionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleInteractionInput);
 
 	// 판자 지지/회전. BP에서 액션을 지정하지 않았으면 바인딩하지 않는다.
-	if (SupportAction)
-	{
-		EIC->BindAction(SupportAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleSupportInput);
-	}
+	// [보류] 손으로 지지(R) 바인딩
+	// if (SupportAction)
+	// {
+	// 	EIC->BindAction(SupportAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleSupportInput);
+	// }
 	if (CarryRotateAction)
 	{
 		EIC->BindAction(CarryRotateAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleCarryRotateInput);
@@ -115,13 +189,22 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		EIC->BindAction(CarryDistanceAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleCarryDistanceInput);
 	}
 
-	// 슬롯 선택 키: 배열 순서를 슬롯 번호로 넘긴다
-	for (int32 SlotIndex = 0; SlotIndex < EquipSlotActions.Num(); ++SlotIndex)
+	if (DropAction)
 	{
-		if (EquipSlotActions[SlotIndex])
+		EIC->BindAction(DropAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleDropInput);
+	}
+	if (BackpackAction)
+	{
+		EIC->BindAction(BackpackAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleBackpackInput);
+	}
+
+	// 손 슬롯 키 1~5: 배열 순서(= ESOHandSlot 값)를 넘긴다
+	for (int32 KeyIndex = 0; KeyIndex < EquipSlotActions.Num(); ++KeyIndex)
+	{
+		if (EquipSlotActions[KeyIndex])
 		{
-			EIC->BindAction(EquipSlotActions[SlotIndex], ETriggerEvent::Started, this,
-				&ASOPlayerCharacter::HandleEquipSlotInput, SlotIndex);
+			EIC->BindAction(EquipSlotActions[KeyIndex], ETriggerEvent::Started, this,
+				&ASOPlayerCharacter::HandleEquipSlotInput, KeyIndex);
 		}
 	}
 }
@@ -144,6 +227,11 @@ void ASOPlayerCharacter::HandleMoveInput(const FInputActionValue& InValue)
 	{
 		return;
 	}
+	// [보류] 판자를 손으로 잡고(지지) 있는 동안은 이동 불가. 시점(마우스)만 움직일 수 있다
+	// if (IsSupportingMaterial())
+	// {
+	// 	return;
+	// }
 	if(ParkourComp->GetbIsGrabbed())
 	{
 		if (InValue.Get<FVector2D>().X < 0.0f)
@@ -219,6 +307,15 @@ void ASOPlayerCharacter::HandleLookInput(const FInputActionValue& InValue)
 {
 	const FVector2D LookVector = InValue.Get<FVector2D>();
 
+	// 배낭 패널이 열려 있으면 시점을 돌리지 않는다 (슬롯을 끌 때 마우스 버튼을 누르고 있어도 카메라 고정)
+	if (const ASOPlayerController* PC = Cast<ASOPlayerController>(Controller))
+	{
+		if (PC->IsBackpackPanelOpen())
+		{
+			return;
+		}
+	}
+
 	// Alt를 누른 채 판자를 들고 있으면 마우스 입력을 판자 회전으로 쓰고 카메라는 고정한다.
 	// HandleCarryLookInput은 들고 있는 판자가 없거나 회전 키가 아니면 false를 돌려준다.
 	// 좌우(X)는 무시하고 위아래(Y)만 판자 기울기로 보낸다
@@ -234,6 +331,11 @@ void ASOPlayerCharacter::HandleLookInput(const FInputActionValue& InValue)
 
 void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 {
+	// [보류] 판자를 손으로 잡고(지지) 있는 동안은 점프 불가
+	// if (IsSupportingMaterial())
+	// {
+	// 	return;
+	// }
 	if(InValue.Get<bool>())
 	{
 		if (ParkourComp->GetbIsGrabbed())
@@ -259,7 +361,11 @@ void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 		{
 			SetState(ECurrentPlayerState::Jump);
 			Jump();
-			ParkourComp->StartGrabTrace();
+			// 턱 잡기(등반)는 빈손일 때만
+			if (HandSlot == ESOHandSlot::Empty)
+			{
+				ParkourComp->StartGrabTrace();
+			}
 		}
 	}
 	else
@@ -308,17 +414,47 @@ void ASOPlayerCharacter::HandleStopRunInput(const FInputActionValue& InValue)
 
 void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 {
-	// 본드건을 들고 있으면 좌클릭은 등반 대신 본드 분사
-	if (BondGunComp && BondGunComp->IsEquipped())
+	// 배낭 패널이 열려 있으면 좌클릭은 UI(슬롯 끌기)용이라 게임 동작은 하지 않는다
+	if (const ASOPlayerController* PC = Cast<ASOPlayerController>(Controller))
 	{
-		if (InValue.Get<bool>() && !bBondSprayHeld)
+		if (PC->IsBackpackPanelOpen())
+		{
+			return;
+		}
+	}
+
+	// 좌클릭은 손에 든 것에 따라 다르다
+	switch (HandSlot)
+	{
+	case ESOHandSlot::BondGun:
+		// 본드건: 누르고 있는 동안 폼 분사
+		if (BondGunComp && InValue.Get<bool>() && !bBondSprayHeld)
 		{
 			bBondSprayHeld = true;
 			BondGunComp->RequestSpray(true);
 		}
 		return;
+
+	case ESOHandSlot::NailGun:
+		// 네일건: 아직 미구현
+		return;
+
+	case ESOHandSlot::Item0:
+	case ESOHandSlot::Item1:
+		// 아이템: 누를 때 한 번 사용 (Triggered가 매 프레임 오므로 누른 순간만 처리)
+		if (InValue.Get<bool>() && !bItemUseHeld)
+		{
+			bItemUseHeld = true;
+			UseHeldItem();
+		}
+		return;
+
+	case ESOHandSlot::Empty:
+	default:
+		break;
 	}
 
+	// 빈손: 등반 (파이프 잡기)
 	if (InValue.Get<bool>())
 	{
 		if(HoldingPipeComp->TryGrab())
@@ -348,6 +484,8 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 
 void ASOPlayerCharacter::HandleStopActionInput(const FInputActionValue& InValue)
 {
+	bItemUseHeld = false;
+
 	// 좌클릭을 떼면 본드 분사 중지
 	if (bBondSprayHeld)
 	{
@@ -383,40 +521,46 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 	{
 		return;
 	}
-	// E 한 키로 판자 조작 (토글 방식)
+	// E 한 키로 판자 조작 (누를 때만 처리)
 	//  - 들고 있으면: 놓기
-	//  - 지지 중이면: 길게 눌러 접합 (다시 들려면 R로 지지 해제)
-	//  - 그 외: 조준한 판자를 잡고, 잡을 판자가 없으면 근처 판자 끝에 접합 시도
-	// 떼면: 이번 입력이 접합을 시작했을 때만 완료 요청. 너무 빨리 떼면 서버가 TooEarly로 거절하고 정리한다.
-	if (InValue.Get<bool>())
+	//  - 손으로 잡고(지지) 있으면: 손 놓기 (고정점이 없으면 판자가 떨어짐)
+	//  - 그 외: 조준한 판자 잡기
+	// 기존 "E 길게 눌러 접합"은 제거됨. 고정은 본드건(폼)과 못으로 한다.
+	if (!InValue.Get<bool>())
 	{
-		bInteractionStartedJoin = false;
-
-		if (MaterialInteractionComp->GetCarriedMaterial())
-		{
-			MaterialInteractionComp->RequestRelease();
-			return;
-		}
-
-		// 손이 하나라서, 판자를 잡으려 할 때 본드건은 먼저 내려놓는다 (INDEX_NONE 슬롯 = 해제)
-		if (BondGunComp && BondGunComp->IsEquipped() && !MaterialInteractionComp->IsSupporting())
-		{
-			BondGunComp->RequestToggleEquipSlot(INDEX_NONE);
-		}
-
-		if (MaterialInteractionComp->IsSupporting() || !MaterialInteractionComp->TryRequestGrab())
-		{
-			MaterialInteractionComp->RequestBeginJoinAuto();
-			bInteractionStartedJoin = true;
-		}
+		return;
 	}
-	else if (bInteractionStartedJoin)
+
+	if (MaterialInteractionComp->GetCarriedMaterial())
 	{
-		bInteractionStartedJoin = false;
-		MaterialInteractionComp->RequestCompleteJoin();
+		MaterialInteractionComp->RequestRelease();
+		return;
+	}
+
+	// [보류] 손으로 지지 중이면 손 놓기
+	// if (MaterialInteractionComp->IsSupporting())
+	// {
+	// 	MaterialInteractionComp->RequestReleaseSupport();
+	// 	return;
+	// }
+
+	// 조준한 판자를 잡는다. 손이 하나라서 손에 든 것은 먼저 내려놓고 빈손이 된다
+	if (MaterialInteractionComp->TryRequestGrab())
+	{
+		SelectHandSlot(ESOHandSlot::Empty);
+		return;
+	}
+
+	// 잡을 판자가 없으면 아이템 줍기·배낭 메기 (예전 F 키 동작)
+	if (InventoryComp)
+	{
+		InventoryComp->RequestPickup();
+		InventoryComp->RequestEquipBackpack();
 	}
 }
 
+// [보류] 손으로 지지(R) 입력
+/*
 void ASOPlayerCharacter::HandleSupportInput(const FInputActionValue& InValue)
 {
 	// R: 들고 있으면 지지(고정), 지지 중이면 해제하고 다시 들기. 판단은 서버(Server_ToggleSupport)가 한다.
@@ -425,6 +569,7 @@ void ASOPlayerCharacter::HandleSupportInput(const FInputActionValue& InValue)
 		MaterialInteractionComp->RequestToggleSupport();
 	}
 }
+*/
 
 void ASOPlayerCharacter::HandleCarryRotateInput(const FInputActionValue& InValue)
 {
@@ -432,12 +577,125 @@ void ASOPlayerCharacter::HandleCarryRotateInput(const FInputActionValue& InValue
 	bCarryRotateHeld = InValue.Get<bool>();
 }
 
-void ASOPlayerCharacter::HandleEquipSlotInput(int32 SlotIndex)
+void ASOPlayerCharacter::HandleEquipSlotInput(int32 KeyIndex)
 {
-	// 슬롯 키: 본드가 든 슬롯이면 본드건 장착/해제. 판단은 서버(USOBondGunComponent)가 한다
+	if (KeyIndex < 0 || KeyIndex > static_cast<int32>(ESOHandSlot::Item1))
+	{
+		return;
+	}
+
+	const ESOHandSlot Requested = static_cast<ESOHandSlot>(KeyIndex);
+
+	// 같은 키를 다시 누르면 빈손
+	SelectHandSlot(Requested == HandSlot ? ESOHandSlot::Empty : Requested);
+}
+
+void ASOPlayerCharacter::HandleDropInput(const FInputActionValue& InValue)
+{
+	// G: 4·5번으로 든 아이템만 버린다. 빈손·본드건·네일건이면 아무것도 안 함
+	const int32 InventoryIndex = HandSlotToInventoryIndex(HandSlot);
+	if (InventoryIndex == INDEX_NONE || !InventoryComp)
+	{
+		return;
+	}
+
+	InventoryComp->Server_DropOwnSlot(InventoryIndex);
+	SelectHandSlot(ESOHandSlot::Empty);
+}
+
+void ASOPlayerCharacter::HandleBackpackInput(const FInputActionValue& InValue)
+{
+	if (ASOPlayerController* PC = Cast<ASOPlayerController>(Controller))
+	{
+		PC->ToggleBackpackPanel();
+	}
+}
+
+int32 ASOPlayerCharacter::HandSlotToInventoryIndex(ESOHandSlot InSlot)
+{
+	switch (InSlot)
+	{
+	case ESOHandSlot::Item0: return 0;
+	case ESOHandSlot::Item1: return 1;
+	default:                 return INDEX_NONE;
+	}
+}
+
+void ASOPlayerCharacter::SelectHandSlot(ESOHandSlot NewSlot)
+{
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+
+	// 아이템 슬롯(4, 5)은 비어 있으면 고르지 않는다
+	const int32 InventoryIndex = HandSlotToInventoryIndex(NewSlot);
+	if (InventoryIndex != INDEX_NONE)
+	{
+		const FInventorySlot* Slot = InventoryComp ? InventoryComp->GetSlot(InventoryIndex) : nullptr;
+		if (!Slot || Slot->IsEmpty())
+		{
+			return;
+		}
+	}
+
+	// 도구(2, 3)를 꺼내면 들고 있던 판자는 놓는다 (손이 하나)
+	const bool bTool = NewSlot == ESOHandSlot::BondGun || NewSlot == ESOHandSlot::NailGun;
+	if (bTool && MaterialInteractionComp && MaterialInteractionComp->GetCarriedMaterial())
+	{
+		MaterialInteractionComp->RequestRelease();
+	}
+
+	// 본드건에서 다른 걸로 바꾸면 분사 중지
+	if (bBondSprayHeld && NewSlot != ESOHandSlot::BondGun)
+	{
+		bBondSprayHeld = false;
+		if (BondGunComp)
+		{
+			BondGunComp->RequestSpray(false);
+		}
+	}
+	bItemUseHeld = false;
+
+	// 본드건 모델·장착 상태는 서버가 복제한다
 	if (BondGunComp)
 	{
-		BondGunComp->RequestToggleEquipSlot(SlotIndex);
+		const bool bWantBondGun = NewSlot == ESOHandSlot::BondGun;
+		if (bWantBondGun != BondGunComp->IsEquipped())
+		{
+			BondGunComp->RequestSetEquipped(bWantBondGun);
+		}
+	}
+
+	if (NewSlot == ESOHandSlot::NailGun && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Yellow, TEXT("네일건은 아직 미구현"));
+	}
+
+	HandSlot = NewSlot;
+}
+
+void ASOPlayerCharacter::UseHeldItem()
+{
+	const int32 InventoryIndex = HandSlotToInventoryIndex(HandSlot);
+	const FInventorySlot* Slot = (InventoryComp && InventoryIndex != INDEX_NONE) ? InventoryComp->GetSlot(InventoryIndex) : nullptr;
+	if (!Slot || Slot->IsEmpty())
+	{
+		// 다 쓰거나 옮겨서 슬롯이 비었으면 빈손으로
+		SelectHandSlot(ESOHandSlot::Empty);
+		return;
+	}
+
+	const FSOItemData* ItemData = InventoryComp->FindItemData(Slot->ItemID);
+	if (!ItemData)
+	{
+		return;
+	}
+
+	// 본드 아이템: 본드건 탄창 충전 (탄창이 찰 때까지만. 판단은 서버)
+	if (ItemData->bIsJointItem && ItemData->bConsumeRemaining && BondGunComp)
+	{
+		BondGunComp->RequestRefillFromSlot(InventoryIndex);
 	}
 }
 

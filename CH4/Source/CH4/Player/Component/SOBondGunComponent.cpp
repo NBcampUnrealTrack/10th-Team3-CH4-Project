@@ -34,7 +34,8 @@ USOBondGunComponent::USOBondGunComponent()
 void USOBondGunComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(ThisClass, EquippedSlotIndex);
+	DOREPLIFETIME(ThisClass, bEquipped);
+	DOREPLIFETIME(ThisClass, Magazine);
 	DOREPLIFETIME(ThisClass, bSpraying);
 	DOREPLIFETIME(ThisClass, Deposits);
 	DOREPLIFETIME_CONDITION(ThisClass, SprayProgress, COND_OwnerOnly);
@@ -48,6 +49,10 @@ void USOBondGunComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 void USOBondGunComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	if (GetOwner() && GetOwner()->HasAuthority())
+	{
+		Magazine = FMath::Clamp(StartingMagazine, 0, MagazineCapacity);
+	}
 	RefreshGunVisual();
 }
 
@@ -72,36 +77,25 @@ USOInventoryComponent* USOBondGunComponent::GetOwnerInventory() const
 }
 
 #pragma region Equip
-void USOBondGunComponent::RequestToggleEquipSlot(int32 SlotIndex)
+void USOBondGunComponent::RequestSetEquipped(bool bNewEquipped)
 {
 	const ACharacter* Me = GetOwnerCharacter();
 	if (Me && Me->IsLocallyControlled())
 	{
-		Server_ToggleEquipSlot(SlotIndex);
+		Server_SetEquipped(bNewEquipped);
 	}
 }
 
-void USOBondGunComponent::Server_ToggleEquipSlot_Implementation(int32 SlotIndex)
+void USOBondGunComponent::Server_SetEquipped_Implementation(bool bNewEquipped)
 {
-	// 같은 슬롯을 다시 누르면 해제
-	if (EquippedSlotIndex == SlotIndex)
+	if (!bNewEquipped)
 	{
 		ForceUnequip();
 		return;
 	}
 
-	USOInventoryComponent* Inventory = GetOwnerInventory();
-	const FInventorySlot* Slot = Inventory ? Inventory->GetSlot(SlotIndex) : nullptr;
-	const FSOItemData* ItemData = (Slot && !Slot->IsEmpty()) ? Inventory->FindItemData(Slot->ItemID) : nullptr;
-
-	// 접합 아이템이 아닌 슬롯을 고르면 본드건은 내려놓는다
-	if (!ItemData || !ItemData->bIsJointItem)
-	{
-		ForceUnequip();
-		return;
-	}
-
-	// 판자를 들고 있는 동안은 장착할 수 없다 (손이 하나)
+	// 판자를 들고 있는 동안은 장착할 수 없다 (손이 하나).
+	// 캐릭터는 키 2를 누르면 판자를 먼저 놓으라고 요청하고 이 RPC를 보낸다 (같은 액터 채널의 Reliable RPC라 순서대로 처리됨)
 	const USOMaterialInteractionComponent* Interaction =
 		GetOwner()->FindComponentByClass<USOMaterialInteractionComponent>();
 	if (Interaction && Interaction->GetCarriedMaterial())
@@ -109,10 +103,53 @@ void USOBondGunComponent::Server_ToggleEquipSlot_Implementation(int32 SlotIndex)
 		return;
 	}
 
-	EquippedSlotIndex = SlotIndex;
+	bEquipped = true;
 	bSpraying = false;
 	ResetSprayState();
 	RefreshGunVisual();
+}
+
+void USOBondGunComponent::RequestRefillFromSlot(int32 SlotIndex)
+{
+	const ACharacter* Me = GetOwnerCharacter();
+	if (Me && Me->IsLocallyControlled())
+	{
+		Server_RefillFromSlot(SlotIndex);
+	}
+}
+
+void USOBondGunComponent::Server_RefillFromSlot_Implementation(int32 SlotIndex)
+{
+	USOInventoryComponent* Inventory = GetOwnerInventory();
+	const FInventorySlot* Slot = Inventory ? Inventory->GetSlot(SlotIndex) : nullptr;
+	const FSOItemData* ItemData = (Slot && !Slot->IsEmpty()) ? Inventory->FindItemData(Slot->ItemID) : nullptr;
+
+	// 남은 양을 쓰는 접합 아이템(본드)만 충전에 쓸 수 있다
+	if (!ItemData || !ItemData->bIsJointItem || !ItemData->bConsumeRemaining || ItemData->MaxRemainingAmount <= 0)
+	{
+		return;
+	}
+
+	const int32 Need = MagazineCapacity - Magazine;
+	if (Need <= 0)
+	{
+		return;
+	}
+
+	// 아이템에 남은 전체 양 = 지금 남은 양 + 같은 슬롯에 쌓인 나머지 개수의 양
+	const int64 Available = static_cast<int64>(Slot->RemainingAmount) +
+		static_cast<int64>(FMath::Max(Slot->Quantity - 1, 0)) * ItemData->MaxRemainingAmount;
+
+	// 탄창이 찰 때까지만 뺀다. 남은 양은 아이템에 그대로 남는다
+	const int32 Take = static_cast<int32>(FMath::Min<int64>(Need, Available));
+	const FName ItemID = Slot->ItemID;
+	if (Take <= 0 || !Inventory->ConsumeRemainingAmount(SlotIndex, Take))
+	{
+		return;
+	}
+
+	Magazine += Take;
+	LoadedItemID = ItemID;
 }
 
 void USOBondGunComponent::ForceUnequip()
@@ -122,13 +159,13 @@ void USOBondGunComponent::ForceUnequip()
 		return;
 	}
 
-	EquippedSlotIndex = INDEX_NONE;
+	bEquipped = false;
 	bSpraying = false;
 	ResetSprayState();
 	RefreshGunVisual();
 }
 
-void USOBondGunComponent::OnRep_EquippedSlotIndex()
+void USOBondGunComponent::OnRep_Equipped()
 {
 	RefreshGunVisual();
 }
@@ -246,23 +283,7 @@ bool USOBondGunComponent::GetSprayView(FVector& OutLocation, FRotator& OutRotati
 
 void USOBondGunComponent::ServerTickSpray(float DeltaTime)
 {
-	if (!IsEquipped())
-	{
-		return;
-	}
-
-	USOInventoryComponent* Inventory = GetOwnerInventory();
-	const FInventorySlot* Slot = Inventory ? Inventory->GetSlot(EquippedSlotIndex) : nullptr;
-	const FSOItemData* ItemData = (Slot && !Slot->IsEmpty()) ? Inventory->FindItemData(Slot->ItemID) : nullptr;
-
-	// 슬롯의 본드를 다 쓰거나 옮기면 본드건도 내려놓는다
-	if (!ItemData || !ItemData->bIsJointItem)
-	{
-		ForceUnequip();
-		return;
-	}
-
-	if (!bSpraying)
+	if (!IsEquipped() || !bSpraying)
 	{
 		return;
 	}
@@ -285,24 +306,19 @@ void USOBondGunComponent::ServerTickSpray(float DeltaTime)
 bool USOBondGunComponent::EmitDeposit(FVector& OutHitPoint)
 {
 	UWorld* World = GetWorld();
-	USOInventoryComponent* Inventory = GetOwnerInventory();
-	const FInventorySlot* Slot = Inventory ? Inventory->GetSlot(EquippedSlotIndex) : nullptr;
-	const FSOItemData* ItemData = (Slot && !Slot->IsEmpty()) ? Inventory->FindItemData(Slot->ItemID) : nullptr;
-	if (!World || !ItemData)
+	if (!World)
 	{
 		return false;
 	}
 
-	// 남은 양을 쓰는 아이템이면 방울마다 조금씩 쓴다. 모자라면 분사를 멈춘다
-	if (ItemData->bConsumeRemaining && BondPerDeposit > 0)
+	// 방울마다 탄창을 쓴다. 모자라면 분사를 멈춘다 (본드 아이템으로 충전해야 함)
+	if (Magazine < BondPerDeposit)
 	{
-		if (!Inventory->ConsumeRemainingAmount(EquippedSlotIndex, BondPerDeposit))
-		{
-			bSpraying = false;
-			ResetSprayState();
-			return false;
-		}
+		bSpraying = false;
+		ResetSprayState();
+		return false;
 	}
+	Magazine -= BondPerDeposit;
 
 	FVector ViewLocation;
 	FRotator ViewRotation;
@@ -498,23 +514,20 @@ void USOBondGunComponent::EvaluateJoins(const FVector* SprayPoint)
 				FaceNormal = FVector::UpVector;
 			}
 
-			// 남은 양을 쓰는 아이템은 이미 방울마다 썼으므로 추가 비용 없음.
-			// 그렇지 않은 아이템(개수로 쓰는 것)은 고정 순간 JoinCost만큼 쓴다.
+			// 비용은 방울마다 탄창에서 이미 냈으므로 추가 비용 없음.
+			// 접합 내구도는 마지막으로 충전한 본드 아이템의 DT_Item 값을 쓴다
 			USOInventoryComponent* Inventory = GetOwnerInventory();
-			const FInventorySlot* Slot = Inventory ? Inventory->GetSlot(EquippedSlotIndex) : nullptr;
-			const FSOItemData* ItemData = (Slot && !Slot->IsEmpty()) ? Inventory->FindItemData(Slot->ItemID) : nullptr;
-			const bool bAlreadyPaid = ItemData && ItemData->bConsumeRemaining;
-			const int32 SlotIndex = EquippedSlotIndex;
+			const FSOItemData* ItemData = (Inventory && !LoadedItemID.IsNone()) ? Inventory->FindItemData(LoadedItemID) : nullptr;
 
 			ACharacter* Supporter = Material->GetState() == EMaterialState::Supported ? Material->GetLeader() : nullptr;
 			const bool bCommitted = Material->TryCommitFoamJoint(
 				Surface, (PlankToSurface + SurfacePoint) * 0.5, FaceNormal,
-				Slot ? Slot->ItemID : NAME_None,
-				ItemData ? ItemData->JointMaxDurability : 60.f,
+				LoadedItemID,
+				ItemData ? ItemData->JointMaxDurability : DefaultJointMaxDurability,
 				ItemData ? ItemData->bUnbreakable : false,
-				[Inventory, SlotIndex, bAlreadyPaid]()
+				[]()
 				{
-					return bAlreadyPaid || (Inventory && Inventory->ConsumeForJoint(SlotIndex));
+					return true;
 				});
 
 			if (bCommitted)
@@ -561,6 +574,18 @@ void USOBondGunComponent::DrawBondDebug() const
 			DrawDebugPoint(World,
 				Deposit.AttachedTo->GetComponentTransform().TransformPosition(Deposit.LocalPosition),
 				DebugDepositSize, DepositColor, false, 0.f);
+		}
+	}
+
+	// 소유자 화면: 본드건을 들고 있으면 탄창 잔량 표시 (0이면 분사가 안 됨 → 본드 아이템으로 충전)
+	{
+		const ACharacter* Owner = GetOwnerCharacter();
+		if (bEquipped && Owner && Owner->IsLocallyControlled() && GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(
+				static_cast<uint64>(GetUniqueID()) + 1, 0.f, Magazine > 0 ? FColor::White : FColor::Red,
+				FString::Printf(TEXT("[본드건] 탄창 %d/%d%s"), Magazine, MagazineCapacity,
+					Magazine > 0 ? TEXT("") : TEXT(" · 비었음: 본드 아이템을 4·5로 들고 좌클릭해 충전")));
 		}
 	}
 

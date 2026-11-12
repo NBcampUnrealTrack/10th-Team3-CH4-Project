@@ -178,11 +178,52 @@ void ASOPlayerController::ClosePauseMenu()
 
 	PauseMenu->RemoveFromParent();
 
-	SetInputMode(FInputModeGameOnly());
-	SetShowMouseCursor(false);
+	// 배낭 패널이 열려 있었으면 커서를 계속 보이게 둔다
+	ApplyGameInputMode();
 
 	if (APawn* ControlledPawn = GetPawn())
 	{
 		ControlledPawn->EnableInput(this);
+	}
+}
+
+bool ASOPlayerController::IsBackpackPanelOpen() const
+{
+	return HUDWidget && HUDWidget->IsBackpackOpen();
+}
+
+void ASOPlayerController::ToggleBackpackPanel()
+{
+	// Tab: 내 배낭 패널 열기/닫기. 배낭을 메고 있지 않으면 열리지 않는다 (HUD가 판단)
+	if (!IsLocalController() || !HUDWidget || IsPauseMenuOpen())
+	{
+		return;
+	}
+
+	HUDWidget->SetBackpackOpen(!HUDWidget->IsBackpackOpen());
+	ApplyGameInputMode();
+}
+
+void ASOPlayerController::ApplyGameInputMode()
+{
+	// 일시정지 메뉴가 떠 있으면 메뉴가 입력 모드를 관리한다 (닫힐 때 다시 호출됨)
+	if (!IsLocalController() || IsPauseMenuOpen())
+	{
+		return;
+	}
+
+	if (IsBackpackPanelOpen())
+	{
+		// 배낭이 열려 있는 동안: 커서로 슬롯을 끌어 옮길 수 있게 UI 입력도 받는다. 이동 키는 그대로 동작
+		FInputModeGameAndUI InputMode;
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		InputMode.SetHideCursorDuringCapture(false);
+		SetInputMode(InputMode);
+		SetShowMouseCursor(true);
+	}
+	else
+	{
+		SetInputMode(FInputModeGameOnly());
+		SetShowMouseCursor(false);
 	}
 }

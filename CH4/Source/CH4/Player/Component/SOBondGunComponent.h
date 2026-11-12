@@ -54,9 +54,11 @@ struct FSOBondDeposit
  * 본드건 (폼건 방식).
  *
  * 흐름
- *  1) 슬롯 키(1, 2...)로 접합 아이템(본드)이 든 슬롯을 고르면 본드건이 손에 붙는다. 같은 키를 다시 누르면 해제.
+ *  1) 키 2로 본드건을 손에 든다 (SOPlayerCharacter의 손 슬롯). 다른 손 슬롯을 고르면 내려놓는다.
+ *     본드건은 탄창(Magazine)을 가진다. 탄창이 비면 본드 아이템을 4·5 슬롯으로 들고 좌클릭해 충전한다
+ *     (RequestRefillFromSlot). 탄창이 찰 때까지만 아이템에서 빼고, 남은 양은 아이템에 그대로 남는다.
  *  2) 본드건을 든 상태에서 좌클릭을 누르고 있으면 화면 중앙으로 본드가 일정 간격으로 뿌려지고,
- *     맞은 표면(벽·땅·판자)에 본드 방울(Deposit)이 묻는다. 한 방울마다 본드 남은 양을 BondPerDeposit만큼 쓴다.
+ *     맞은 표면(벽·땅·판자)에 본드 방울(Deposit)이 묻는다. 한 방울마다 탄창을 BondPerDeposit만큼 쓴다.
  *  3) (프레이 GLOO 건처럼) 방울이 떨어진 지점 주변(JoinBondRadius)에
  *     "판자에 묻은 폼"과 "벽·바닥에 묻은 폼"이 각각 MinDepositsPerSide개 이상, 합쳐서 RequiredDepositsForJoin개 이상이고,
  *     그 근처에서 판자와 표면 사이가 MaxFoamGap 이하로 가까우면, 판자가 그 지점에서 그 표면에 고정된다.
@@ -76,16 +78,27 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
-	// 슬롯 키 입력 (로컬). 같은 슬롯이면 해제, 접합 아이템이 든 슬롯이면 장착
+	// 손에 들기/내려놓기 (로컬). 손 슬롯이 본드건으로 바뀔 때 SOPlayerCharacter가 호출한다
 	UFUNCTION(BlueprintCallable, Category = "BondGun")
-	void RequestToggleEquipSlot(int32 SlotIndex);
+	void RequestSetEquipped(bool bNewEquipped);
+
+	// 인벤토리 SlotIndex의 본드 아이템으로 탄창 충전 (로컬). 탄창이 찰 때까지만 뺀다
+	UFUNCTION(BlueprintCallable, Category = "BondGun")
+	void RequestRefillFromSlot(int32 SlotIndex);
+
+	// 탄창 잔량 / 최대치 (모두에게 복제)
+	UFUNCTION(BlueprintPure, Category = "BondGun")
+	int32 GetMagazine() const { return Magazine; }
+
+	UFUNCTION(BlueprintPure, Category = "BondGun")
+	int32 GetMagazineCapacity() const { return MagazineCapacity; }
 
 	// 좌클릭 누름/뗌 (로컬)
 	UFUNCTION(BlueprintCallable, Category = "BondGun")
 	void RequestSpray(bool bPressed);
 
 	UFUNCTION(BlueprintPure, Category = "BondGun")
-	bool IsEquipped() const { return EquippedSlotIndex != INDEX_NONE; }
+	bool IsEquipped() const { return bEquipped; }
 
 	UFUNCTION(BlueprintPure, Category = "BondGun")
 	bool IsSpraying() const { return bSpraying; }
@@ -118,9 +131,22 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray", meta = (ClampMin = "0.0"))
 	float SpraySpreadDegrees = 2.5f;
 
-	// 한 방울당 쓰는 본드 남은 양 (아이템의 bConsumeRemaining이 꺼져 있으면 접합 때 JoinCost를 한 번에 쓴다)
+	// 한 방울당 쓰는 탄창 양
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray", meta = (ClampMin = "0"))
 	int32 BondPerDeposit = 1;
+
+	// ── 탄창 ──
+	// 탄창 최대치. 방울 하나가 BondPerDeposit만큼 쓰므로 100이면 약 100방울 (= 접합 8번 정도)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Magazine", meta = (ClampMin = "1"))
+	int32 MagazineCapacity = 100;
+
+	// 시작할 때 탄창에 들어 있는 양. 0이면 본드 아이템으로 충전해야 쓸 수 있다
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Magazine", meta = (ClampMin = "0"))
+	int32 StartingMagazine = 0;
+
+	// 탄창에 아무것도 충전하지 않았을 때 접합 내구도에 쓸 기본값 (충전하면 그 아이템의 DT_Item 값을 쓴다)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Magazine", meta = (ClampMin = "0.1"))
+	float DefaultJointMaxDurability = 60.f;
 
 	// 플레이어 한 명이 남길 수 있는 방울 수. 넘으면 오래된 것부터 지운다
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray", meta = (ClampMin = "10"))
@@ -164,13 +190,16 @@ protected:
 
 private:
 	UFUNCTION(Server, Reliable)
-	void Server_ToggleEquipSlot(int32 SlotIndex);
+	void Server_SetEquipped(bool bNewEquipped);
+
+	UFUNCTION(Server, Reliable)
+	void Server_RefillFromSlot(int32 SlotIndex);
 
 	UFUNCTION(Server, Reliable)
 	void Server_SetSpraying(bool bNewSpraying);
 
 	UFUNCTION()
-	void OnRep_EquippedSlotIndex();
+	void OnRep_Equipped();
 
 	void RefreshGunVisual();
 	void ResetSprayState();
@@ -201,8 +230,15 @@ private:
 	UPROPERTY(Replicated)
 	uint8 DebugSurfaceCount = 0;
 
-	UPROPERTY(ReplicatedUsing = OnRep_EquippedSlotIndex)
-	int32 EquippedSlotIndex = INDEX_NONE;
+	UPROPERTY(ReplicatedUsing = OnRep_Equipped)
+	bool bEquipped = false;
+
+	// 탄창 잔량 (서버가 관리, 모두에게 복제)
+	UPROPERTY(Replicated)
+	int32 Magazine = 0;
+
+	// 마지막으로 충전한 본드 아이템 ID. 접합 내구도를 DT_Item에서 찾을 때 쓴다 (서버 전용)
+	FName LoadedItemID = NAME_None;
 
 	UPROPERTY(Replicated)
 	bool bSpraying = false;

@@ -215,6 +215,23 @@ void USOMaterialInteractionComponent::RequestAdjustCarryDistance(float DeltaCm)
 	Server_AdjustCarryDistance(Material, DeltaCm);
 }
 
+void USOMaterialInteractionComponent::RequestReleaseSupport()
+{
+	if (ACharacter* Me = GetOwnerCharacter(); Me && Me->IsLocallyControlled() && SupportedMaterial)
+	{
+		Server_ReleaseSupport();
+	}
+}
+
+void USOMaterialInteractionComponent::Server_ReleaseSupport_Implementation()
+{
+	// 지지만 풀고 다시 들지는 않는다. 판자는 고정점(본드·못)이 있으면 그대로, 없으면 Free(물리)로 떨어진다
+	if (SupportedMaterial)
+	{
+		EndSupport();
+	}
+}
+
 void USOMaterialInteractionComponent::NotifySupportedMaterialJoined(ASOMaterial* Material)
 {
 	if (GetOwner() && GetOwner()->HasAuthority() && Material && SupportedMaterial.Get() == Material)

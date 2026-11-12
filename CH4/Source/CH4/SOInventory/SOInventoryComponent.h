@@ -125,6 +125,10 @@ public:
 	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
 	void Server_DropSlot(USOInventoryComponent* SourceInventory, int32 SourceSlot);
 
+	// G 키: 내 인벤토리 SlotIndex의 아이템을 통째로 바닥에 버린다 (드래그 없이 바로)
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "Inventory")
+	void Server_DropOwnSlot(int32 SlotIndex);
+
 private:
 	UPROPERTY(EditDefaultsOnly, Category = "Inventory")
 	float MaxBackpackAccessDistance = 300.f;

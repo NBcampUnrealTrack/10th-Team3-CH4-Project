@@ -95,6 +95,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestToggleSupport();
 
+	// 지지(손으로 잡기)를 풀고 판자를 놓는다. 고정점이 없으면 판자는 물리로 떨어진다
+	// (E를 누를 때, 스태미나가 다 떨어졌을 때 SOPlayerCharacter가 호출)
+	UFUNCTION(BlueprintCallable, Category = "Material|Support")
+	void RequestReleaseSupport();
+
 	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
 	bool HandleCarryLookInput(float MouseX, float MouseY, bool bRotateKeyDown);
 
@@ -162,6 +167,9 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void Server_ToggleSupport();
+
+	UFUNCTION(Server, Reliable)
+	void Server_ReleaseSupport();
 
 	UFUNCTION(Server, Reliable)
 	void Server_RotateCarry(ASOMaterial* Material, float YawDegrees, float PitchDegrees);

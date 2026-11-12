@@ -9,6 +9,12 @@
 #include "../SOInventory/SOBackpack.h"
 #include "../SOInventory/SOInventoryComponent.h"
 #include "../Player/Component/SOBondGunComponent.h"
+#include "../Player/Character/SOPlayerCharacter.h"
+#include "../Player/Controller/SOPlayerController.h"
+#include "SOItemSlotWidget.h"
+#include "SOBackpackPanelWidget.h"
+#include "GameFramework/PlayerState.h"
+#include "Components/PanelWidget.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
 
@@ -32,6 +38,24 @@ namespace
 			return nullptr;
 		}
 		return Cast<UUserWidget>(Hud->GetWidgetFromName(Names[Index]));
+	}
+
+	// 슬롯을 감싸는 위젯(HB_Backpack, 캔버스, HUD 루트 등)이 "Not Hit-Testable (Self & All Children)"이면
+	// 안쪽 슬롯까지 클릭이 내려가지 않아 드래그가 안 된다. 그런 부모는 "Self만 무시"로 바꿔 자식은 클릭되게 한다
+	void AllowClicksToReachSlot(UWidget* SlotWidget, UUserWidget* Hud)
+	{
+		for (UWidget* Parent = SlotWidget ? SlotWidget->GetParent() : nullptr; Parent; Parent = Parent->GetParent())
+		{
+			if (Parent->GetVisibility() == ESlateVisibility::HitTestInvisible)
+			{
+				Parent->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+			}
+		}
+
+		if (Hud && Hud->GetVisibility() == ESlateVisibility::HitTestInvisible)
+		{
+			Hud->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		}
 	}
 
 	// 슬롯 위젯(WBP_SOItemSlot) 안의 이름·남은 양 위젯을 C++에서 직접 채운다.
@@ -140,6 +164,11 @@ void USOHUDWidget::NativeDestruct()
 {
 	UnbindInventory();
 	UnbindMaterialInteraction();
+	if (BackpackPanel)
+	{
+		BackpackPanel->RemoveFromParent();
+		BackpackPanel = nullptr;
+	}
 	Super::NativeDestruct();
 }
 
@@ -251,14 +280,28 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 		}
 		else if (Gun && Gun->IsEquipped())
 		{
-			if (!Gun->IsSpraying())
+			FText Base;
+			if (Gun->GetMagazine() <= 0)
 			{
-				Prompt = BondEquippedPromptText;
+				Base = BondEmptyPromptText;
+			}
+			else if (!Gun->IsSpraying())
+			{
+				Base = BondEquippedPromptText;
 			}
 			else
 			{
-				Prompt = Gun->HasSprayTarget() ? BondSprayingPromptText : BondNoTargetPromptText;
+				Base = Gun->HasSprayTarget() ? BondSprayingPromptText : BondNoTargetPromptText;
 			}
+			// 탄창 잔량을 뒤에 붙인다 (예: "... · 본드 40/100")
+			Prompt = FText::Format(NSLOCTEXT("SOHUD", "BondMagazineFmt", "{0} · 본드 {1}/{2}"),
+				Base, FText::AsNumber(Gun->GetMagazine()), FText::AsNumber(Gun->GetMagazineCapacity()));
+		}
+		else if (Gun && IsHoldingRefillItem())
+		{
+			// 손에 본드 아이템을 들었으면 충전 안내
+			Prompt = FText::Format(NSLOCTEXT("SOHUD", "BondRefillFmt", "{0} · 본드건 {1}/{2}"),
+				BondRefillPromptText, FText::AsNumber(Gun->GetMagazine()), FText::AsNumber(Gun->GetMagazineCapacity()));
 		}
 		else if (Interaction->IsSupporting())
 		{
@@ -336,6 +379,32 @@ void USOHUDWidget::NativeOnJoinRejected(EJoinRejectReason Reason)
 	OnJoinRejectedNotice(Reason, GetJoinRejectText(Reason));
 }
 
+bool USOHUDWidget::IsHoldingRefillItem() const
+{
+	// 키 4·5로 든 아이템이 본드건 충전용(남은 양을 쓰는 접합 아이템)인지
+	const ASOPlayerCharacter* Character = Cast<ASOPlayerCharacter>(GetOwningPlayerPawn());
+	if (!Character)
+	{
+		return false;
+	}
+
+	const ESOHandSlot Hand = Character->GetHandSlot();
+	const int32 SlotIndex = Hand == ESOHandSlot::Item0 ? 0 : (Hand == ESOHandSlot::Item1 ? 1 : INDEX_NONE);
+	const USOInventoryComponent* Inventory = PlayerInventory.Get();
+	const FInventorySlot* HeldSlot = (Inventory && SlotIndex != INDEX_NONE) ? Inventory->GetSlot(SlotIndex) : nullptr;
+	const FSOItemData* ItemData = (HeldSlot && !HeldSlot->IsEmpty()) ? Inventory->FindItemData(HeldSlot->ItemID) : nullptr;
+	return ItemData && ItemData->bIsJointItem && ItemData->bConsumeRemaining;
+}
+
+void USOHUDWidget::SetBackpackOpen(bool bOpen)
+{
+	// 배낭을 메고 있지 않으면 열지 않는다
+	const USOInventoryComponent* Inventory = PlayerInventory.Get();
+	const bool bHasBackpack = Inventory && IsValid(Inventory->GetEquippedBackpack());
+	bBackpackOpen = bOpen && bHasBackpack;
+	RefreshInventory();
+}
+
 void USOHUDWidget::RefreshInventory()
 {
 	USOInventoryComponent* Inventory = PlayerInventory.Get();
@@ -363,7 +432,29 @@ void USOHUDWidget::RefreshInventory()
 		}
 	}
 
-	SetBackpackVisible(IsValid(Backpack));
+	// 배낭을 벗거나 잃으면 패널도 닫힌다
+	if (!IsValid(Backpack) && bBackpackOpen)
+	{
+		bBackpackOpen = false;
+		if (ASOPlayerController* PC = Cast<ASOPlayerController>(GetOwningPlayer()))
+		{
+			// 커서·입력 모드도 되돌린다
+			PC->ApplyGameInputMode();
+		}
+	}
+
+	// 배낭 슬롯은 Tab으로 열었을 때만 보인다 (배낭 안 아이템은 바로 선택 불가)
+	const bool bShowBackpack = IsValid(Backpack) && bBackpackOpen;
+	if (BackpackPanelClass)
+	{
+		// 배낭 전용 패널을 쓰면 HUD 안의 예전 배낭 슬롯은 숨긴다
+		SetBackpackVisible(false);
+		UpdateBackpackPanel(NewBackpackInventory, bShowBackpack);
+	}
+	else
+	{
+		SetBackpackVisible(bShowBackpack);
+	}
 	RefreshSlot(Inventory, false, 2);
 	RefreshSlot(NewBackpackInventory, true, 4);
 }
@@ -372,6 +463,13 @@ void USOHUDWidget::RefreshSlot(USOInventoryComponent* Inventory, bool bBackpack,
 {
 	for (int32 Index = 0; Index < SlotCount; ++Index)
 	{
+		// 슬롯 위젯이 SOItemSlotWidget이면 드래그로 옮길 수 있게 인벤토리·칸 번호를 알려 준다
+		if (USOItemSlotWidget* SlotWidget = Cast<USOItemSlotWidget>(FindSlotWidget(this, bBackpack, Index)))
+		{
+			SlotWidget->SetSlotSource(Inventory, Index);
+			AllowClicksToReachSlot(SlotWidget, this);
+		}
+
 		const FInventorySlot* InventorySlot = Inventory ? Inventory->GetSlot(Index) : nullptr;
 		if (!InventorySlot || InventorySlot->IsEmpty())
 		{
@@ -422,4 +520,26 @@ void USOHUDWidget::UnbindInventory()
 
 	PlayerInventory.Reset();
 	BackpackInventory.Reset();
+}
+
+void USOHUDWidget::UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool bShow)
+{
+	if (!BackpackPanel)
+	{
+		if (!bShow)
+		{
+			return;
+		}
+		BackpackPanel = CreateWidget<USOBackpackPanelWidget>(GetOwningPlayer(), BackpackPanelClass);
+		if (!BackpackPanel)
+		{
+			return;
+		}
+		BackpackPanel->AddToViewport(BackpackPanelZOrder);
+	}
+
+	const APlayerState* PS = GetOwningPlayerState();
+	BackpackPanel->SetInventory(BackpackInv, BackpackTitleText,
+		PS ? FText::FromString(PS->GetPlayerName()) : FText::GetEmpty());
+	BackpackPanel->SetPanelOpen(bShow);
 }
