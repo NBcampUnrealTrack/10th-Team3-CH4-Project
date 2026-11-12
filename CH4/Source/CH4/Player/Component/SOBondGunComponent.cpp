@@ -124,8 +124,9 @@ void USOBondGunComponent::Server_RefillFromSlot_Implementation(int32 SlotIndex)
 	const FInventorySlot* Slot = Inventory ? Inventory->GetSlot(SlotIndex) : nullptr;
 	const FSOItemData* ItemData = (Slot && !Slot->IsEmpty()) ? Inventory->FindItemData(Slot->ItemID) : nullptr;
 
-	// 남은 양을 쓰는 접합 아이템(본드)만 충전에 쓸 수 있다
-	if (!ItemData || !ItemData->bIsJointItem || !ItemData->bConsumeRemaining || ItemData->MaxRemainingAmount <= 0)
+	// 남은 양을 쓰는 접합 아이템(본드)만 충전에 쓸 수 있다. 누가 끌고 있거나 작업 중인 슬롯은 쓰지 않는다
+	if (!ItemData || !ItemData->bIsJointItem || !ItemData->bConsumeRemaining || ItemData->MaxRemainingAmount <= 0 ||
+		Slot->LockType != EInventoryLockType::None)
 	{
 		return;
 	}
@@ -370,7 +371,7 @@ void USOBondGunComponent::RemoveInvalidDeposits()
  *
  * [호출]   ServerTickSpray() → EmitDeposit() 성공 시마다 (서버, 분사 간격마다)
  * [호출함] ASOMaterial::CanAcceptJoint / CanJoinToSurface / TryCommitFoamJoint
- *          USOMaterialInteractionComponent::NotifySupportedMaterialJoined
+ *          (들고 있던 사람의 손 정리는 TryCommitFoamJoint 안에서 한다)
  *
  * [판정 순서]
  *   1) 폼 지점에서 JoinBondRadius 안에 있는 "접합 가능한 판자"를 찾는다
@@ -519,7 +520,7 @@ void USOBondGunComponent::EvaluateJoins(const FVector* SprayPoint)
 			USOInventoryComponent* Inventory = GetOwnerInventory();
 			const FSOItemData* ItemData = (Inventory && !LoadedItemID.IsNone()) ? Inventory->FindItemData(LoadedItemID) : nullptr;
 
-			ACharacter* Supporter = Material->GetState() == EMaterialState::Supported ? Material->GetLeader() : nullptr;
+			// 판자를 들고 있거나 지지하던 사람의 손은 TryCommitFoamJoint가 정리한다
 			const bool bCommitted = Material->TryCommitFoamJoint(
 				Surface, (PlankToSurface + SurfacePoint) * 0.5, FaceNormal,
 				LoadedItemID,
@@ -534,16 +535,6 @@ void USOBondGunComponent::EvaluateJoins(const FVector* SprayPoint)
 			{
 				Status = 6;
 				Progress = 1.f;
-
-				// 판자를 지지하던 플레이어의 지지 상태 정리
-				if (IsValid(Supporter))
-				{
-					if (USOMaterialInteractionComponent* SupportInteraction =
-						Supporter->FindComponentByClass<USOMaterialInteractionComponent>())
-					{
-						SupportInteraction->NotifySupportedMaterialJoined(Material);
-					}
-				}
 			}
 		}
 	}

@@ -232,11 +232,22 @@ void USOMaterialInteractionComponent::Server_ReleaseSupport_Implementation()
 	}
 }
 
-void USOMaterialInteractionComponent::NotifySupportedMaterialJoined(ASOMaterial* Material)
+void USOMaterialInteractionComponent::NotifyMaterialJoined(ASOMaterial* Material)
 {
-	if (GetOwner() && GetOwner()->HasAuthority() && Material && SupportedMaterial.Get() == Material)
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !Material)
+	{
+		return;
+	}
+
+	if (SupportedMaterial.Get() == Material)
 	{
 		EndSupport();
+	}
+
+	// 들고 있던 판자가 고정되면 손에서 빠진다 (판자 상태는 이미 Cantilever/Joined)
+	if (CarriedMaterial.Get() == Material)
+	{
+		CarriedMaterial = nullptr;
 	}
 }
 

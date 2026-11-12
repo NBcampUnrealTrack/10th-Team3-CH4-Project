@@ -3,17 +3,19 @@
 //
 // [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
 //   - GrabPointComp ("GrabPoint" 태그) : 판자 운반 기준점. 없으면 판자를 들어 올리지 못함
-//   - BondGunComp : 본드건(폼건)
+//   - BondGunComp : 본드건(폼건) / NailGunComp : 네일건
 //   - 입력 : CarryRotateAction(우클릭), CarryDistanceAction(휠), EquipSlotActions(1~5), DropAction(G), BackpackAction(Tab)
 //            SupportAction(R)은 보류 (바인딩 안 함)
 //
 // [키 배치] (2026-11-12 개편. 액션↔키 연결은 IMC_PlayerController)
 //   1          : 빈손
 //   2          : 본드건 (판자를 들고 있으면 판자를 놓고 꺼냄)
-//   3          : 네일건 (아직 미구현. 키만 연결)
+//   3          : 네일건 (판자를 들고 있으면 판자를 놓고 꺼냄)
 //   4, 5       : 인벤토리 슬롯 0, 1의 아이템을 손에 듦. 배낭 안 아이템은 바로 고를 수 없음
 //                (같은 키를 다시 누르면 빈손)
-//   좌클릭     : 손 슬롯에 따라 - 빈손: 등반 / 본드건: 폼 분사 / 본드 아이템: 본드건 탄창 충전
+//   좌클릭     : 손 슬롯에 따라 - 빈손: 등반 / 본드건: 폼 분사 / 네일건: 못 한 발
+//                / 본드·못 아이템: 본드건·네일건 탄창 충전
+//   (고정)     팀원이 들고 대고 있는 판자에도 본드·못으로 고정할 수 있다 (고정되면 그 사람 손에서 빠짐)
 //   E          : 상호작용 - 판자 잡기 ↔ 놓기 → 앞에 배낭 멘 팀원이 있으면 그 배낭 열기/닫기
 //                → 둘 다 아니면 아이템 줍기·배낭 메기
 //   우클릭     : 들고 있는 판자 기울이기 (IA_CarryRotate)
@@ -24,7 +26,7 @@
 //   등반(파이프·턱 잡기)은 빈손일 때만 된다
 //
 // [연결된 곳]
-//   USOMaterialInteractionComponent, USOBondGunComponent, USOInventoryComponent
+//   USOMaterialInteractionComponent, USOBondGunComponent, USONailGunComponent, USOInventoryComponent
 //
 // [에디터에서 조절]
 //   BP_SOPlayerCharacter > Class Defaults > Character | Input (액션 지정, 휠 한 칸 거리, 기울기 반전)
@@ -46,6 +48,7 @@ class UInputMappingContext;
 class USOInventoryComponent;
 class USOMaterialInteractionComponent;
 class USOBondGunComponent;
+class USONailGunComponent;
 
 // 지금 손에 든 것. 키 1~5와 1:1 (EquipSlotActions 배열 순서)
 UENUM(BlueprintType)
@@ -95,6 +98,11 @@ protected:
 	// 인벤토리의 "본드" 아이템은 본드건이 아니라 충전용 (4·5로 들고 좌클릭하면 탄창 충전)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USOBondGunComponent> BondGunComp;
+
+	// 네일건: 기본 장비(키 3). 좌클릭 한 발로 판자를 뒤의 벽·바닥에 즉시 고정 (내구도 없음).
+	// 인벤토리의 "못" 아이템은 충전용 (4·5로 들고 좌클릭하면 탄창 충전)
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USONailGunComponent> NailGunComp;
 #pragma endregion
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | State")
@@ -272,6 +280,9 @@ private:
 
 	// 아이템을 든 채 좌클릭을 누르고 있는지 (한 번 누를 때 한 번만 사용)
 	bool bItemUseHeld = false;
+
+	// 네일건으로 좌클릭을 누르고 있는지 (한 번 누를 때 한 발)
+	bool bNailFireHeld = false;
 
 
 	// Alt(회전 키)를 누르고 있는지. HandleLookInput이 카메라 대신 판자 회전으로 보낸다.

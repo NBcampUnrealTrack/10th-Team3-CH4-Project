@@ -863,8 +863,11 @@ bool ASOMaterial::TryCommitStaticJoint(
 
 bool ASOMaterial::CanAcceptJoint() const
 {
+	// 팀원이 들고(Carried) 대고 있는 판자도 고정할 수 있다 (한 명이 대고 다른 한 명이 본드·못으로 고정하는 협동).
+	// 고정되는 순간 들고 있던 사람의 손에서 빠진다 (TryCommitFoamJoint → NotifyMaterialJoined)
 	const EMaterialState State = GetState();
-	return (Joints.Num() == 0 && (State == EMaterialState::Free || State == EMaterialState::Supported)) ||
+	return (Joints.Num() == 0 && (State == EMaterialState::Free || State == EMaterialState::Supported ||
+			State == EMaterialState::Carried)) ||
 		(Joints.Num() == 1 && State == EMaterialState::Cantilever);
 }
 
@@ -931,8 +934,22 @@ bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector
 		return false;
 	}
 
+	// 들고 있거나 지지하던 사람. 상태가 바뀌면 Leader가 지워지므로 미리 기억해 둔다
+	ACharacter* PreviousLeader = GetLeader();
+
 	// 접합되면 판자는 그 자리에 고정된다 (Cantilever/Joined는 물리 시뮬레이션을 끈 상태)
 	SetState(Joints.Num() >= 2 ? EMaterialState::Joined : EMaterialState::Cantilever, nullptr);
+
+	// 그 사람의 손(운반·지지 상태)을 정리한다
+	if (IsValid(PreviousLeader))
+	{
+		if (USOMaterialInteractionComponent* LeaderInteraction =
+			PreviousLeader->FindComponentByClass<USOMaterialInteractionComponent>())
+		{
+			LeaderInteraction->NotifyMaterialJoined(this);
+		}
+	}
+
 	NotifyJointsChanged();
 	return true;
 }

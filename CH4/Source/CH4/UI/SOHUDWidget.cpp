@@ -9,6 +9,8 @@
 #include "../SOInventory/SOBackpack.h"
 #include "../SOInventory/SOInventoryComponent.h"
 #include "../Player/Component/SOBondGunComponent.h"
+#include "../Player/Component/SONailGunComponent.h"
+#include "../SOInventory/SOInventoryTypes.h"
 #include "../Player/Character/SOPlayerCharacter.h"
 #include "../Player/Controller/SOPlayerController.h"
 #include "SOItemSlotWidget.h"
@@ -253,6 +255,7 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 {
 	const USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get();
 	const USOBondGunComponent* Gun = BondGun.Get();
+	const USONailGunComponent* Nail = NailGun.Get();
 
 	// 접합 게이지: 기존 E 접합 또는 본드건 분사 진행도 중 진행 중인 쪽을 보여 준다
 	const bool bLegacyJoining = Interaction && Interaction->IsJoining();
@@ -298,11 +301,35 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 			Prompt = FText::Format(NSLOCTEXT("SOHUD", "BondMagazineFmt", "{0} · 본드 {1}/{2}"),
 				Base, FText::AsNumber(Gun->GetMagazine()), FText::AsNumber(Gun->GetMagazineCapacity()));
 		}
-		else if (Gun && IsHoldingRefillItem())
+		else if (Nail && Nail->IsEquipped())
 		{
-			// 손에 본드 아이템을 들었으면 충전 안내
-			Prompt = FText::Format(NSLOCTEXT("SOHUD", "BondRefillFmt", "{0} · 본드건 {1}/{2}"),
-				BondRefillPromptText, FText::AsNumber(Gun->GetMagazine()), FText::AsNumber(Gun->GetMagazineCapacity()));
+			FText Base = Nail->GetMagazine() <= 0 ? NailEmptyPromptText : NailEquippedPromptText;
+
+			// 방금 쏜 결과를 잠깐 보여 준다 (실패 이유 안내)
+			const UWorld* World = GetWorld();
+			const bool bRecentShot = World && World->GetTimeSeconds() - Nail->GetLastShotTime() <= NailResultShowTime;
+			const FText ResultText = bRecentShot ? GetNailShotResultText(Nail->GetLastShotResult()) : FText::GetEmpty();
+			if (!ResultText.IsEmpty())
+			{
+				Base = ResultText;
+			}
+
+			Prompt = FText::Format(NSLOCTEXT("SOHUD", "NailMagazineFmt", "{0} · 못 {1}/{2}"),
+				Base, FText::AsNumber(Nail->GetMagazine()), FText::AsNumber(Nail->GetMagazineCapacity()));
+		}
+		else if (const FSOItemData* HeldItem = GetHeldItemData())
+		{
+			// 손에 본드·못 아이템을 들었으면 충전 안내
+			if (Gun && HeldItem->bIsJointItem && HeldItem->bConsumeRemaining)
+			{
+				Prompt = FText::Format(NSLOCTEXT("SOHUD", "BondRefillFmt", "{0} · 본드건 {1}/{2}"),
+					BondRefillPromptText, FText::AsNumber(Gun->GetMagazine()), FText::AsNumber(Gun->GetMagazineCapacity()));
+			}
+			else if (Nail && USONailGunComponent::IsNailItem(HeldItem))
+			{
+				Prompt = FText::Format(NSLOCTEXT("SOHUD", "NailRefillFmt", "{0} · 네일건 {1}/{2}"),
+					NailRefillPromptText, FText::AsNumber(Nail->GetMagazine()), FText::AsNumber(Nail->GetMagazineCapacity()));
+			}
 		}
 		else if (Interaction->IsSupporting())
 		{
@@ -324,6 +351,7 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 void USOHUDWidget::BindMaterialInteraction(APawn* Pawn)
 {
 	BondGun = IsValid(Pawn) ? Pawn->FindComponentByClass<USOBondGunComponent>() : nullptr;
+	NailGun = IsValid(Pawn) ? Pawn->FindComponentByClass<USONailGunComponent>() : nullptr;
 
 	USOMaterialInteractionComponent* Interaction = IsValid(Pawn) ? Pawn->FindComponentByClass<USOMaterialInteractionComponent>() : nullptr;
 	MaterialInteraction = Interaction;
@@ -349,6 +377,7 @@ void USOHUDWidget::UnbindMaterialInteraction()
 	}
 	MaterialInteraction.Reset();
 	BondGun.Reset();
+	NailGun.Reset();
 }
 
 void USOHUDWidget::PushSupportState()
@@ -380,21 +409,33 @@ void USOHUDWidget::NativeOnJoinRejected(EJoinRejectReason Reason)
 	OnJoinRejectedNotice(Reason, GetJoinRejectText(Reason));
 }
 
-bool USOHUDWidget::IsHoldingRefillItem() const
+const FSOItemData* USOHUDWidget::GetHeldItemData() const
 {
-	// 키 4·5로 든 아이템이 본드건 충전용(남은 양을 쓰는 접합 아이템)인지
+	// 키 4·5로 손에 든 아이템의 DT_Item 데이터. 아이템을 들고 있지 않으면 nullptr
 	const ASOPlayerCharacter* Character = Cast<ASOPlayerCharacter>(GetOwningPlayerPawn());
 	if (!Character)
 	{
-		return false;
+		return nullptr;
 	}
 
 	const ESOHandSlot Hand = Character->GetHandSlot();
 	const int32 SlotIndex = Hand == ESOHandSlot::Item0 ? 0 : (Hand == ESOHandSlot::Item1 ? 1 : INDEX_NONE);
 	const USOInventoryComponent* Inventory = PlayerInventory.Get();
 	const FInventorySlot* HeldSlot = (Inventory && SlotIndex != INDEX_NONE) ? Inventory->GetSlot(SlotIndex) : nullptr;
-	const FSOItemData* ItemData = (HeldSlot && !HeldSlot->IsEmpty()) ? Inventory->FindItemData(HeldSlot->ItemID) : nullptr;
-	return ItemData && ItemData->bIsJointItem && ItemData->bConsumeRemaining;
+	return (HeldSlot && !HeldSlot->IsEmpty()) ? Inventory->FindItemData(HeldSlot->ItemID) : nullptr;
+}
+
+FText USOHUDWidget::GetNailShotResultText(ESONailShotResult Result)
+{
+	switch (Result)
+	{
+	case ESONailShotResult::Nailed:     return NSLOCTEXT("SOHUD", "NailNailed", "고정됨!");
+	case ESONailShotResult::NoPlank:    return NSLOCTEXT("SOHUD", "NailNoPlank", "판자를 맞혀야 해요");
+	case ESONailShotResult::PlankFixed: return NSLOCTEXT("SOHUD", "NailPlankFixed", "더 고정할 수 없는 판자예요");
+	case ESONailShotResult::NoSurface:  return NSLOCTEXT("SOHUD", "NailNoSurface", "판자 바로 뒤에 벽·바닥이 없어요");
+	case ESONailShotResult::BadSurface: return NSLOCTEXT("SOHUD", "NailBadSurface", "뒤에 있는 것에는 박을 수 없어요");
+	default:                            return FText::GetEmpty();
+	}
 }
 
 void USOHUDWidget::SetBackpackOpen(bool bOpen)

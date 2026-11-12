@@ -29,6 +29,8 @@
 #include "SOMaterial/SOMaterialInteractionComponent.h"
 #include "SOHUDWidget.generated.h"
 
+enum class ESONailShotResult : uint8;
+
 
 class UTexture2D;
 class USOInventoryComponent;
@@ -132,6 +134,20 @@ protected:
 	// 본드 아이템을 손에 들었을 때 (뒤에 본드건 탄창 잔량이 붙는다)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	FText BondRefillPromptText = NSLOCTEXT("SOHUD", "BondRefillPrompt", "좌클릭: 본드건 충전");
+
+	// 네일건을 들었을 때 (뒤에 못 잔량이 붙는다)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText NailEquippedPromptText = NSLOCTEXT("SOHUD", "NailEquippedPrompt", "좌클릭: 판자를 맞혀 뒤의 벽·바닥에 못 박기 · 1 빈손");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText NailEmptyPromptText = NSLOCTEXT("SOHUD", "NailEmptyPrompt", "못이 없어요 · 못 아이템을 4·5로 들고 좌클릭해 충전");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText NailRefillPromptText = NSLOCTEXT("SOHUD", "NailRefillPrompt", "좌클릭: 네일건 충전");
+
+	// 못을 쏜 뒤 결과(고정됨·실패 이유)를 보여 주는 시간(초)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "0.0"))
+	float NailResultShowTime = 1.5f;
 
 	// 본드를 뿌리는데 접합할 이음새가 아닐 때
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
@@ -237,6 +253,10 @@ private:
 	// 매 틱: 팀원이 멀어지거나 배낭을 벗으면 팀원 배낭 패널을 닫는다
 	void UpdateTeammateBackpack();
 
-	// 손(키 4·5)에 본드건 충전용 아이템을 들고 있는지
-	bool IsHoldingRefillItem() const;
+	// 손(키 4·5)에 든 아이템의 DT_Item 데이터 (본드·못 충전 안내용)
+	const struct FSOItemData* GetHeldItemData() const;
+
+	static FText GetNailShotResultText(ESONailShotResult Result);
+
+	TWeakObjectPtr<class USONailGunComponent> NailGun;
 };

@@ -12,6 +12,7 @@
 #include "SOInventory/SOInventoryComponent.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
 #include "Player/Component/SOBondGunComponent.h"
+#include "Player/Component/SONailGunComponent.h"
 #include "UI/SOHUDWidget.h"
 
 
@@ -41,6 +42,7 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 	GrabPointComp->ComponentTags.Add(TEXT("GrabPoint"));
 
 	BondGunComp = CreateDefaultSubobject<USOBondGunComponent>(TEXT("BondGunComponent"));
+	NailGunComp = CreateDefaultSubobject<USONailGunComponent>(TEXT("NailGunComponent"));
 
 	NormalSpeed = 300.0f;
 	SpeedMulitplier = 1.5f;
@@ -437,7 +439,12 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 		return;
 
 	case ESOHandSlot::NailGun:
-		// 네일건: 아직 미구현
+		// 네일건: 누를 때 한 발 (Triggered가 매 프레임 오므로 누른 순간만. 연사 간격은 서버가 제한)
+		if (NailGunComp && InValue.Get<bool>() && !bNailFireHeld)
+		{
+			bNailFireHeld = true;
+			NailGunComp->RequestFire();
+		}
 		return;
 
 	case ESOHandSlot::Item0:
@@ -486,6 +493,7 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 void ASOPlayerCharacter::HandleStopActionInput(const FInputActionValue& InValue)
 {
 	bItemUseHeld = false;
+	bNailFireHeld = false;
 
 	// 좌클릭을 떼면 본드 분사 중지
 	if (bBondSprayHeld)
@@ -672,8 +680,9 @@ void ASOPlayerCharacter::SelectHandSlot(ESOHandSlot NewSlot)
 		}
 	}
 	bItemUseHeld = false;
+	bNailFireHeld = false;
 
-	// 본드건 모델·장착 상태는 서버가 복제한다
+	// 본드건·네일건 모델과 장착 상태는 서버가 복제한다
 	if (BondGunComp)
 	{
 		const bool bWantBondGun = NewSlot == ESOHandSlot::BondGun;
@@ -682,10 +691,13 @@ void ASOPlayerCharacter::SelectHandSlot(ESOHandSlot NewSlot)
 			BondGunComp->RequestSetEquipped(bWantBondGun);
 		}
 	}
-
-	if (NewSlot == ESOHandSlot::NailGun && GEngine)
+	if (NailGunComp)
 	{
-		GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Yellow, TEXT("네일건은 아직 미구현"));
+		const bool bWantNailGun = NewSlot == ESOHandSlot::NailGun;
+		if (bWantNailGun != NailGunComp->IsEquipped())
+		{
+			NailGunComp->RequestSetEquipped(bWantNailGun);
+		}
 	}
 
 	HandSlot = NewSlot;
@@ -708,10 +720,14 @@ void ASOPlayerCharacter::UseHeldItem()
 		return;
 	}
 
-	// 본드 아이템: 본드건 탄창 충전 (탄창이 찰 때까지만. 판단은 서버)
+	// 본드 아이템: 본드건 탄창 충전 / 못 아이템: 네일건 탄창 충전 (탄창이 찰 때까지만. 판단은 서버)
 	if (ItemData->bIsJointItem && ItemData->bConsumeRemaining && BondGunComp)
 	{
 		BondGunComp->RequestRefillFromSlot(InventoryIndex);
+	}
+	else if (USONailGunComponent::IsNailItem(ItemData) && NailGunComp)
+	{
+		NailGunComp->RequestRefillFromSlot(InventoryIndex);
 	}
 }
 
