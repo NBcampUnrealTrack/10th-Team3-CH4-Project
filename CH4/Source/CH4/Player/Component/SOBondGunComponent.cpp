@@ -5,6 +5,8 @@
 #include "CollisionQueryParams.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
@@ -23,11 +25,21 @@ USOBondGunComponent::USOBondGunComponent()
 	PrimaryComponentTick.bCanEverTick = true;
 	SetIsReplicatedByDefault(true);
 
-	// 본드건 모델이 정해지기 전까지 쓸 임시 모양
+	// 본드건 모델 (없으면 엔진 원통으로 대신)
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BondGunMesh(TEXT("/Game/Stick_On/Tools/BondGun/SM_BondGun.SM_BondGun"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	if (Cylinder.Succeeded())
+	GunMesh = BondGunMesh.Succeeded() ? BondGunMesh.Object : (Cylinder.Succeeded() ? Cylinder.Object : nullptr);
+
+	// 폼 방울: 엔진 구를 납작하게 + 크림색 머티리얼
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	if (Sphere.Succeeded())
 	{
-		GunMesh = Cylinder.Object;
+		FoamMesh = Sphere.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> FoamMat(TEXT("/Game/Stick_On/Tools/BondGun/M_BondFoam.M_BondFoam"));
+	if (FoamMat.Succeeded())
+	{
+		FoamMaterial = FoamMat.Object;
 	}
 }
 
@@ -278,7 +290,159 @@ void USOBondGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		ServerTickSpray(DeltaTime);
 	}
 
+	UpdateFoamVisuals();
 	DrawBondDebug();
+}
+
+void USOBondGunComponent::UpdateFoamVisuals()
+{
+	if (GetNetMode() == NM_DedicatedServer || !FoamMesh || !GetOwner())
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	const double FullGrowTime = static_cast<double>(FoamBubbleStagger + FoamGrowTime);
+
+	// 처음 그릴 때 이미 있던 방울(늦게 들어온 플레이어 등)은 다 자란 상태로 보여 준다
+	const bool bFirstUpdate = LastFoamCount == INDEX_NONE;
+
+	// 방울을 처음 본 시각 기록 + 사라진 방울 정리. 부푸는 중이거나 움직이는 물체에 묻은 방울이 있으면 다시 그린다
+	bool bHasMovable = false;
+	bool bGrowing = false;
+	TSet<uint32> AliveKeys;
+	AliveKeys.Reserve(Deposits.Num());
+	for (const FSOBondDeposit& Deposit : Deposits)
+	{
+		if (!IsValid(Deposit.AttachedTo))
+		{
+			continue;
+		}
+		const uint32 Key = GetDepositKey(Deposit);
+		AliveKeys.Add(Key);
+		const double Birth = FoamBirthTimes.FindOrAdd(Key, bFirstUpdate ? Now - FullGrowTime : Now);
+		bGrowing |= (Now - Birth) < FullGrowTime;
+		bHasMovable |= Deposit.AttachedTo->Mobility != EComponentMobility::Static;
+	}
+	for (auto It = FoamBirthTimes.CreateIterator(); It; ++It)
+	{
+		if (!AliveKeys.Contains(It.Key()))
+		{
+			It.RemoveCurrent();
+		}
+	}
+
+	// 다 자란 뒤 한 번 더 그려서 마지막 크기로 맞춘다 (bFoamWasGrowing)
+	if (!bHasMovable && !bGrowing && !bFoamWasGrowing && LastFoamCount == Deposits.Num())
+	{
+		return;
+	}
+	LastFoamCount = Deposits.Num();
+	bFoamWasGrowing = bGrowing;
+
+	if (!FoamInstances)
+	{
+		FoamInstances = NewObject<UInstancedStaticMeshComponent>(GetOwner(), TEXT("BondFoamInstances"));
+		FoamInstances->SetStaticMesh(FoamMesh);
+		if (FoamMaterial)
+		{
+			FoamInstances->SetMaterial(0, FoamMaterial);
+		}
+		FoamInstances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		FoamInstances->SetGenerateOverlapEvents(false);
+		FoamInstances->SetCanEverAffectNavigation(false);
+		FoamInstances->SetCastShadow(false);
+		// 인스턴스는 월드 좌표로 넣는다 (캐릭터를 따라 움직이지 않게)
+		FoamInstances->SetupAttachment(GetOwner()->GetRootComponent());
+		FoamInstances->SetAbsolute(true, true, true);
+		FoamInstances->RegisterComponent();
+		FoamInstances->SetWorldTransform(FTransform::Identity);
+	}
+
+	// 살짝 넘쳤다가 자리 잡는 곡선 (0→1, 중간에 1을 조금 넘음)
+	auto EaseOutBack = [](float T)
+	{
+		constexpr float C1 = 1.70158f;
+		constexpr float C3 = C1 + 1.f;
+		const float U = T - 1.f;
+		return 1.f + C3 * U * U * U + C1 * U * U;
+	};
+
+	const int32 BubbleCount = FMath::Max(FoamBubblesPerDeposit, 1);
+	TArray<FTransform> Transforms;
+	Transforms.Reserve(Deposits.Num() * BubbleCount);
+	for (const FSOBondDeposit& Deposit : Deposits)
+	{
+		if (!IsValid(Deposit.AttachedTo))
+		{
+			continue;
+		}
+
+		const FTransform& Surface = Deposit.AttachedTo->GetComponentTransform();
+		const FVector Center = Surface.TransformPosition(Deposit.LocalPosition);
+		FVector Normal = Surface.TransformVectorNoScale(Deposit.LocalNormal);
+		if (Normal.IsNearlyZero())
+		{
+			Normal = FVector::UpVector;
+		}
+
+		const uint32 Key = GetDepositKey(Deposit);
+		const double* Birth = FoamBirthTimes.Find(Key);
+		const float Age = Birth ? static_cast<float>(Now - *Birth) : static_cast<float>(FullGrowTime);
+
+		// 방울마다 정해진 모양 (키로 시드를 정해 매 틱 같은 배치)
+		FRandomStream Stream(static_cast<int32>(Key));
+		const FQuat SurfaceRotation = FRotationMatrix::MakeFromZ(Normal).ToQuat() *
+			FQuat(FVector::UpVector, Stream.FRandRange(0.f, UE_TWO_PI));
+
+		for (int32 Index = 0; Index < BubbleCount; ++Index)
+		{
+			// 거품마다 올라오는 순서·자리·크기
+			const float Delay = BubbleCount > 1
+				? FoamBubbleStagger * (static_cast<float>(Index) / (BubbleCount - 1)) * Stream.FRandRange(0.7f, 1.f)
+				: 0.f;
+			const float Angle = Stream.FRandRange(0.f, UE_TWO_PI);
+			// 첫 거품은 가운데, 나머지는 바깥쪽으로
+			const float Radius = Index == 0 ? 0.f : FoamBubbleSpread * FMath::Sqrt(Stream.FRandRange(0.15f, 1.f));
+			const float Size = Index == 0 ? FoamBubbleSize.Y : Stream.FRandRange(FoamBubbleSize.X, FoamBubbleSize.Y);
+			const float Phase = Stream.FRandRange(0.f, UE_TWO_PI);
+
+			const float T = FMath::Clamp((Age - Delay) / FMath::Max(FoamGrowTime, 0.01f), 0.f, 1.f);
+			if (T <= 0.f)
+			{
+				continue; // 아직 안 올라온 거품
+			}
+
+			// 가운데(뿌린 곳)에서 시작해 바깥 자리로 밀려나며 부푼다
+			const float Grow = EaseOutBack(T);
+			const float Spread = FMath::SmoothStep(0.f, 1.f, T);
+			// 부푸는 동안 보글보글 떨림 (다 자라면 멈춤)
+			const float Fizz = 1.f + FoamFizz * (1.f - T) * FMath::Sin(Age * 45.f + Phase);
+
+			const float Diameter = Size * Grow * Fizz;
+			const FVector LocalOffset(FMath::Cos(Angle) * Radius * Spread, FMath::Sin(Angle) * Radius * Spread,
+				// 표면 위로 반쯤 솟아오른 거품 (아래 절반은 표면에 묻힘)
+				Diameter * FoamBubbleSquash * 0.2f);
+
+			const FVector Location = Center + SurfaceRotation.RotateVector(LocalOffset);
+			const FVector Scale = FVector(Diameter, Diameter, Diameter * FoamBubbleSquash) / 100.f;
+			Transforms.Emplace(SurfaceRotation, Location, Scale);
+		}
+	}
+
+	FoamInstances->ClearInstances();
+	FoamInstances->AddInstances(Transforms, false, true);
+}
+
+uint32 USOBondGunComponent::GetDepositKey(const FSOBondDeposit& Deposit)
+{
+	// 같은 방울이면 항상 같은 키 (붙은 컴포넌트 + 그 기준 위치)
+	return HashCombine(GetTypeHash(Deposit.AttachedTo.Get()), GetTypeHash(FVector(Deposit.LocalPosition)));
 }
 
 bool USOBondGunComponent::GetSprayView(FVector& OutLocation, FRotator& OutRotation) const
@@ -368,6 +532,7 @@ bool USOBondGunComponent::EmitDeposit(FVector& OutHitPoint)
 	FSOBondDeposit& Deposit = Deposits.AddDefaulted_GetRef();
 	Deposit.AttachedTo = HitComponent;
 	Deposit.LocalPosition = HitComponent->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint);
+	Deposit.LocalNormal = HitComponent->GetComponentTransform().InverseTransformVectorNoScale(Hit.ImpactNormal);
 
 	if (Deposits.Num() > MaxDeposits)
 	{
@@ -576,11 +741,11 @@ void USOBondGunComponent::DrawBondDebug() const
 		return;
 	}
 
-	// 폼 방울: 붙은 물체를 따라 움직이는 크림색 점 (폼 에셋이 생기면 교체)
+	// 폼 방울: 메시(FoamInstances)로 그리고 있으면 생략. 폼 메시가 없을 때만 디버그 점으로 대신한다
 	const FColor DepositColor(245, 232, 200);
 	for (const FSOBondDeposit& Deposit : Deposits)
 	{
-		if (IsValid(Deposit.AttachedTo))
+		if (!FoamInstances && IsValid(Deposit.AttachedTo))
 		{
 			DrawDebugPoint(World,
 				Deposit.AttachedTo->GetComponentTransform().TransformPosition(Deposit.LocalPosition),
@@ -612,7 +777,10 @@ void USOBondGunComponent::DrawBondDebug() const
 			const FVector End = ViewLocation + ViewRotation.Vector() * SprayRange;
 			const FVector Target = World->LineTraceSingleByChannel(Hit, ViewLocation, End, ECC_Visibility, Params)
 				? Hit.ImpactPoint : End;
-			const FVector Start = GunMeshComponent ? GunMeshComponent->GetComponentLocation() : ViewLocation;
+			// 본드건 노즐(Muzzle 소켓)에서 시작. 소켓이 없으면 본드건 위치, 본드건이 없으면 눈 높이
+			const FVector Start = !GunMeshComponent ? ViewLocation
+				: GunMeshComponent->DoesSocketExist(TEXT("Muzzle")) ? GunMeshComponent->GetSocketLocation(TEXT("Muzzle"))
+				: GunMeshComponent->GetComponentLocation();
 
 			// 소유자 화면에서는 근처에 붙일 판자가 있으면 초록, 없으면 노랑
 			const ACharacter* Me = GetOwnerCharacter();

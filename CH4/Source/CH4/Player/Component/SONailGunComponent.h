@@ -122,17 +122,20 @@ protected:
 	FName DefaultNailItemID = TEXT("Nail");
 
 	// ── 표시 ──
+	// 비워 두거나 없으면 GrabPoint(가슴 앞, 캐릭터 정면 기준)에 붙인다 (본드건과 같음)
 	UPROPERTY(EditDefaultsOnly, Category = "NailGun|Visual")
-	FName HandSocketName = TEXT("hand_r");
+	FName HandSocketName = NAME_None;
 
-	// 네일건 모양. 비워 두면 엔진 기본 상자를 임시로 쓴다
+	// 네일건 모양 (기본: /Game/Stick_On/Tools/NailGun/SM_NailGun, 없으면 엔진 상자)
 	UPROPERTY(EditDefaultsOnly, Category = "NailGun|Visual")
 	TObjectPtr<UStaticMesh> GunMesh;
 
+	// SM_NailGun 기준: 총구가 +Y라 -90도 돌리고, 원본이 커서(길이 453) 약 30cm로 0.066, 손잡이가 GrabPoint 앞 오른쪽에 오게 둔다.
+	// [임시] 본드건과 같이, 총 드는 애니메이션이 들어오면 손 소켓 기준으로 다시 맞춘다
 	UPROPERTY(EditDefaultsOnly, Category = "NailGun|Visual")
-	FTransform GunRelativeTransform = FTransform(FRotator::ZeroRotator, FVector::ZeroVector, FVector(0.25, 0.08, 0.15));
+	FTransform GunRelativeTransform = FTransform(FRotator(0.0, -90.0, 0.0), FVector(44.2, 18.0, -21.5), FVector(0.066));
 
-	// 못 자국 에셋이 생기기 전까지: 발사선과 박힌 자리를 디버그 선·점으로 그린다
+	// 발사선(디버그 선)을 그릴지. 박힌 못은 판자의 못 머리(ASOMaterial::AddNailMark)로 표시된다
 	UPROPERTY(EditDefaultsOnly, Category = "NailGun|Visual")
 	bool bDrawDebugNail = true;
 

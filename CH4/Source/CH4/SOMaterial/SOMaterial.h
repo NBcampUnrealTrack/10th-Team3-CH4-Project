@@ -124,6 +124,20 @@ struct FSOJointRecord
 	FVector FaceNormal = FVector::ZeroVector;
 };
 
+// 판자에 박힌 못 하나의 머리 위치 (판자 기준 좌표). 모두에게 복제해서 못 머리를 그린다
+USTRUCT()
+struct FSONailMark
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FVector_NetQuantize10 LocalPosition = FVector::ZeroVector;
+
+	// 못이 들어간 면의 바깥 방향 (판자 기준, 스케일 제외)
+	UPROPERTY()
+	FVector_NetQuantizeNormal LocalNormal = FVector::UpVector;
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnJointsChanged);
 
 UCLASS()
@@ -195,6 +209,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
 	int32 GetMaxShortenCount() const { return MaxShortenCount; }
+
+	// (서버) 못이 판자에 들어간 자리에 못 머리를 남긴다. 해체하면 모두 지워진다
+	void AddNailMark(const FVector& WorldPoint, const FVector& WorldNormal);
 
 	UStaticMeshComponent* GetMeshComponent() const { return MeshComponent; }
 
@@ -273,6 +290,30 @@ private:
 
 	UFUNCTION()
 	void OnRep_PieceScale();
+
+	// ── 박힌 못 표시 ──
+	UPROPERTY(ReplicatedUsing = OnRep_NailMarks)
+	TArray<FSONailMark> NailMarks;
+
+	// 못 머리 모양 (기본: 엔진 원통을 납작하게) / 머티리얼 (기본: /Game/Stick_On/Tools/NailGun/M_NailMetal)
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Visual")
+	TObjectPtr<UStaticMesh> NailHeadMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Visual")
+	TObjectPtr<UMaterialInterface> NailHeadMaterial;
+
+	// 엔진 원통(지름·높이 100cm) 기준 스케일. 0.025 = 지름 2.5cm, Z 0.006 = 두께 0.6cm
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Visual")
+	FVector NailHeadScale = FVector(0.025, 0.025, 0.006);
+
+	// 판자에 붙어 움직이는 못 머리 인스턴스. 판자 스케일은 따라가지 않는다 (짧아져도 못이 찌그러지지 않게)
+	UPROPERTY(Transient)
+	TObjectPtr<class UInstancedStaticMeshComponent> NailHeadInstances;
+
+	UFUNCTION()
+	void OnRep_NailMarks();
+
+	void RefreshNailHeads();
 
 	// 판자 가운데를 유지한 채 긴 축만 ShortenRatio만큼 줄인다 (서버)
 	void ShortenAlongLongAxis();

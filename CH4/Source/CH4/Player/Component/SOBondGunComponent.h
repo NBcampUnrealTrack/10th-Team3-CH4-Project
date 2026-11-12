@@ -37,6 +37,7 @@ class UStaticMesh;
 class UStaticMeshComponent;
 class USOInventoryComponent;
 class UWorld;
+class UMaterialInterface;
 
 // 표면에 묻은 본드 한 방울. 붙은 컴포넌트 기준 위치라서 판자가 움직이면 같이 따라간다
 USTRUCT()
@@ -49,6 +50,10 @@ struct FSOBondDeposit
 
 	UPROPERTY()
 	FVector_NetQuantize10 LocalPosition = FVector::ZeroVector;
+
+	// 맞은 면의 바깥 방향 (붙은 컴포넌트 기준). 폼 방울 메시를 표면에 맞춰 세울 때 쓴다
+	UPROPERTY()
+	FVector_NetQuantizeNormal LocalNormal = FVector::UpVector;
 };
 
 /**
@@ -174,16 +179,57 @@ protected:
 	float MaxFoamGap = 25.f;
 
 	// ── 표시 ──
-	// 본드건을 붙일 캐릭터 메시 소켓. 없으면 GrabPoint 컴포넌트에 붙인다
+	// 본드건을 붙일 캐릭터 메시 소켓. 비워 두거나 없으면 GrabPoint(가슴 앞, 캐릭터 정면 기준)에 붙인다.
+	// 손 뼈 방향은 캐릭터마다 달라서 기본값은 GrabPoint를 쓴다
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual")
-	FName HandSocketName = TEXT("hand_r");
+	FName HandSocketName = NAME_None;
 
-	// 본드건 모양. 비워 두면 엔진 기본 원통을 임시로 쓴다
+	// 본드건 모양 (기본: /Game/Stick_On/Tools/BondGun/SM_BondGun, 없으면 엔진 원통)
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual")
 	TObjectPtr<UStaticMesh> GunMesh;
 
+	// SM_BondGun 기준: 노즐이 -X라 180도 돌리고, 59cm → 약 35cm(0.6), 손잡이가 GrabPoint 앞 오른쪽에 오게 둔다.
+	// [임시] 지금은 GrabPoint(얼굴 높이) 기준이라 입 앞에 보인다. 총 드는 애니메이션이 들어오면
+	// HandSocketName에 손 소켓을 넣고 이 값을 그 소켓 기준으로 다시 맞춘다
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual")
-	FTransform GunRelativeTransform = FTransform(FRotator(0.0, 0.0, 90.0), FVector::ZeroVector, FVector(0.08, 0.08, 0.25));
+	FTransform GunRelativeTransform = FTransform(FRotator(0.0, 180.0, 0.0), FVector(41.6, 18.0, -2.0), FVector(0.6));
+
+	// 폼 거품 하나의 모양 (기본: 엔진 구, 지름 100cm 기준으로 줄여 씀). 인스턴스로 그린다
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual")
+	TObjectPtr<UStaticMesh> FoamMesh;
+
+	// 기본: /Game/Stick_On/Tools/BondGun/M_BondFoam
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual")
+	TObjectPtr<UMaterialInterface> FoamMaterial;
+
+	// ── 폼 부풀기 ──
+	// 방울 하나 = 작은 거품 여러 개. 맞은 지점 가운데에서 하나씩 차례로 올라와 바깥으로 퍼지며 부푼다
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Foam", meta = (ClampMin = "1", ClampMax = "16"))
+	int32 FoamBubblesPerDeposit = 6;
+
+	// 거품 하나의 지름 범위(cm)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Foam")
+	FVector2D FoamBubbleSize = FVector2D(3.5, 7.5);
+
+	// 거품이 가운데에서 퍼져 나가는 최대 거리(cm)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Foam", meta = (ClampMin = "0.0"))
+	float FoamBubbleSpread = 5.f;
+
+	// 표면 방향으로 눌린 정도 (1 = 둥근 구, 0.6 = 납작한 거품)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Foam", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float FoamBubbleSquash = 0.7f;
+
+	// 거품 하나가 다 부푸는 데 걸리는 시간(초)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Foam", meta = (ClampMin = "0.05"))
+	float FoamGrowTime = 0.4f;
+
+	// 첫 거품과 마지막 거품이 올라오는 시간 차(초). 클수록 보글보글 차례로 올라온다
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Foam", meta = (ClampMin = "0.0"))
+	float FoamBubbleStagger = 0.35f;
+
+	// 부푸는 동안 크기가 떨리는 정도 (보글거림). 0이면 떨림 없음
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Foam", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+	float FoamFizz = 0.12f;
 
 	// 본드 자국 에셋이 생기기 전까지: 방울은 디버그 점, 분사 줄기는 디버그 선으로 그린다
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual")
@@ -259,6 +305,20 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> GunMeshComponent;
+
+	// 폼 방울 표시 (클라이언트·리슨 서버. 월드 좌표 인스턴스)
+	UPROPERTY(Transient)
+	TObjectPtr<class UInstancedStaticMeshComponent> FoamInstances;
+
+	// 지난번에 그린 방울 수. 바뀌었거나, 부푸는 중이거나, 움직이는 물체에 묻은 방울이 있으면 다시 그린다
+	int32 LastFoamCount = INDEX_NONE;
+	bool bFoamWasGrowing = false;
+
+	// 이 화면에서 방울을 처음 본 시각 (방울 키 → 월드 시간). 부풀기 애니메이션의 시작점
+	TMap<uint32, double> FoamBirthTimes;
+
+	void UpdateFoamVisuals();
+	static uint32 GetDepositKey(const FSOBondDeposit& Deposit);
 
 	float SprayAccumulator = 0.f;
 	// 분사 줄기 표시용 (서버에서 마지막으로 맞은 지점)

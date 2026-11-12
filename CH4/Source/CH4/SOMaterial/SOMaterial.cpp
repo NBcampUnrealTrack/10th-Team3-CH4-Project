@@ -13,6 +13,9 @@
 #include "Engine/StaticMesh.h"
 #include "SOMaterialInteractionComponent.h"
 #include "Player/Component/SOBondGunComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -105,6 +108,18 @@ ASOMaterial::ASOMaterial()
 	CarryPreviewMesh->SetCanEverAffectNavigation(false);
 	CarryPreviewMesh->SetCastShadow(false);
 	CarryPreviewMesh->SetVisibility(false);
+
+	// 박힌 못 머리 (못 머리 에셋이 생기면 BP에서 교체)
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> NailCylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (NailCylinder.Succeeded())
+	{
+		NailHeadMesh = NailCylinder.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> NailMetal(TEXT("/Game/Stick_On/Tools/NailGun/M_NailMetal.M_NailMetal"));
+	if (NailMetal.Succeeded())
+	{
+		NailHeadMaterial = NailMetal.Object;
+	}
 }
 
 void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -115,6 +130,7 @@ void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(ThisClass, Joints);
 	DOREPLIFETIME(ThisClass, DismantleCount);
 	DOREPLIFETIME(ThisClass, PieceScale);
+	DOREPLIFETIME(ThisClass, NailMarks);
 }
 
 void ASOMaterial::BeginPlay()
@@ -1200,6 +1216,8 @@ void ASOMaterial::Dismantle()
 
 	++DismantleCount;
 	Joints.Empty();
+	NailMarks.Empty();
+	RefreshNailHeads();
 	ShortenAlongLongAxis();
 
 	// 고정이 풀린 판자는 물리로 떨어진다
@@ -1264,6 +1282,77 @@ void ASOMaterial::ReleaseAfterDismantle(const FVector& PushDirection)
 
 	// 3) 그래도 겹치면 그 자리에서 물리를 켠다. 겹친 부분은 물리 엔진이 밀어낸다
 	ReleaseFromPose(bFound ? ReleasePose : Current);
+}
+
+void ASOMaterial::AddNailMark(const FVector& WorldPoint, const FVector& WorldNormal)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	FSONailMark& Mark = NailMarks.AddDefaulted_GetRef();
+	Mark.LocalPosition = GetActorTransform().InverseTransformPosition(WorldPoint);
+	Mark.LocalNormal = GetActorTransform().InverseTransformVectorNoScale(WorldNormal);
+	RefreshNailHeads();
+}
+
+void ASOMaterial::OnRep_NailMarks()
+{
+	RefreshNailHeads();
+}
+
+void ASOMaterial::RefreshNailHeads()
+{
+	if (GetNetMode() == NM_DedicatedServer || !NailHeadMesh)
+	{
+		return;
+	}
+
+	if (!NailHeadInstances)
+	{
+		if (NailMarks.Num() == 0)
+		{
+			return;
+		}
+
+		NailHeadInstances = NewObject<UInstancedStaticMeshComponent>(this, TEXT("NailHeadInstances"));
+		NailHeadInstances->SetStaticMesh(NailHeadMesh);
+		if (NailHeadMaterial)
+		{
+			NailHeadInstances->SetMaterial(0, NailHeadMaterial);
+		}
+		NailHeadInstances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		NailHeadInstances->SetGenerateOverlapEvents(false);
+		NailHeadInstances->SetCanEverAffectNavigation(false);
+		NailHeadInstances->SetCastShadow(false);
+		// 판자 위치·회전은 따라가고 스케일은 따라가지 않는다
+		NailHeadInstances->SetupAttachment(MeshComponent);
+		NailHeadInstances->SetAbsolute(false, false, true);
+		NailHeadInstances->RegisterComponent();
+		NailHeadInstances->SetWorldScale3D(FVector::OneVector);
+	}
+
+	// 인스턴스 좌표 = 판자 위치·회전 기준(스케일 없음). 판자 기준 좌표에 판자 스케일을 곱해 옮긴다
+	const FVector PlankScale = GetActorScale3D();
+	TArray<FTransform> Transforms;
+	Transforms.Reserve(NailMarks.Num());
+	for (const FSONailMark& Mark : NailMarks)
+	{
+		FVector Normal = FVector(Mark.LocalNormal).GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			Normal = FVector::UpVector;
+		}
+
+		// 원통은 가운데가 피벗이라 두께의 절반만큼 표면 밖으로 빼서 머리가 표면 위에 앉게 한다
+		const double HalfThickness = NailHeadScale.Z * 50.0;
+		const FVector Location = FVector(Mark.LocalPosition) * PlankScale + Normal * HalfThickness;
+		Transforms.Emplace(FRotationMatrix::MakeFromZ(Normal).ToQuat(), Location, NailHeadScale);
+	}
+
+	NailHeadInstances->ClearInstances();
+	NailHeadInstances->AddInstances(Transforms, false, false);
 }
 
 void ASOMaterial::OnRep_PieceScale()

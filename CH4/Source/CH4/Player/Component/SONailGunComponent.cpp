@@ -21,12 +21,10 @@ USONailGunComponent::USONailGunComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 	SetIsReplicatedByDefault(true);
 
-	// 네일건 모델이 정해지기 전까지 쓸 임시 모양
+	// 네일건 모델 (팀원이 올린 Tool_body.fbx를 임포트한 것. 없으면 엔진 상자로 대신)
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> NailGunMesh(TEXT("/Game/Stick_On/Tools/NailGun/SM_NailGun.SM_NailGun"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	if (Cube.Succeeded())
-	{
-		GunMesh = Cube.Object;
-	}
+	GunMesh = NailGunMesh.Succeeded() ? NailGunMesh.Object : (Cube.Succeeded() ? Cube.Object : nullptr);
 }
 
 void USONailGunComponent::BeginPlay()
@@ -302,7 +300,14 @@ ESONailShotResult USONailGunComponent::FireOnce(const FVector& Start, const FVec
 			return true;
 		});
 
-	return bCommitted ? ESONailShotResult::Nailed : ESONailShotResult::PlankFixed;
+	if (!bCommitted)
+	{
+		return ESONailShotResult::PlankFixed;
+	}
+
+	// 판자 표면(못이 들어간 자리)에 못 머리를 남긴다
+	Material->AddNailMark(PlankHit.ImpactPoint, PlankHit.ImpactNormal);
+	return ESONailShotResult::Nailed;
 }
 
 void USONailGunComponent::Client_ShotResult_Implementation(ESONailShotResult Result, FVector_NetQuantize Start, FVector_NetQuantize End)
@@ -315,9 +320,14 @@ void USONailGunComponent::Client_ShotResult_Implementation(ESONailShotResult Res
 		return;
 	}
 
-	// 못 자국 에셋이 생기기 전까지: 성공은 초록, 실패는 빨강
+	// 발사선: 총구(Muzzle 소켓)에서 맞은 곳까지. 성공은 초록, 실패는 빨강 (박힌 못은 판자에 못 머리로 남는다)
+	const FVector LineStart = (GunMeshComponent && GunMeshComponent->DoesSocketExist(TEXT("Muzzle")))
+		? GunMeshComponent->GetSocketLocation(TEXT("Muzzle")) : FVector(Start);
 	const FColor Color = Result == ESONailShotResult::Nailed ? FColor::Green : FColor::Red;
-	DrawDebugLine(GetWorld(), Start, End, Color, false, 0.4f, 0, 0.5f);
-	DrawDebugPoint(GetWorld(), End, 10.f, Color, false, Result == ESONailShotResult::Nailed ? 30.f : 1.f);
+	DrawDebugLine(GetWorld(), LineStart, End, Color, false, 0.25f, 0, 0.3f);
+	if (Result != ESONailShotResult::Nailed)
+	{
+		DrawDebugPoint(GetWorld(), End, 8.f, Color, false, 1.f);
+	}
 }
 #pragma endregion
