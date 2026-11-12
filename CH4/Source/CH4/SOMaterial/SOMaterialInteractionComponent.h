@@ -48,7 +48,8 @@ enum class EJoinRejectReason : uint8
 	NoSurface,      // 판자 끝 주변에 붙일 면이 없음
 	SlotBusy,       // 슬롯이 다른 작업으로 잠겨 있음
 	TooEarly,       // 홀드 시간이 다 차기 전에 완료 요청
-	Interrupted     // 작업 도중 조건이 깨짐
+	Interrupted,    // 작업 도중 조건이 깨짐
+	HasRider        // 판자 위에 사람이 있어 해체할 수 없음
 };
 
 USTRUCT(BlueprintType)
@@ -152,6 +153,26 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Joint")
 	FOnJoinProgressChanged OnJoinProgressChanged;
+
+	// ── 해체 (E 길게) ──
+	// 화면 중앙에 조준한, 손 닿는 거리 안의 고정된 판자 (로컬). 없으면 nullptr. HUD 안내에도 쓴다
+	ASOMaterial* FindDismantleTarget() const;
+
+	// E를 누를 때: 조준한 고정 판자의 해체를 시작한다 (로컬). 서버로 요청을 보냈으면 true
+	bool TryRequestBeginDismantle();
+
+	// E를 뗄 때: 아직 진행 중이면 취소 (로컬)
+	void RequestCancelDismantle();
+
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	bool IsDismantling() const { return DismantleProgress.HoldTime > 0.f; }
+
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	float GetDismantleProgress() const;
+
+	// 진행 중인 해체가 끝나면 판자가 부서지는지 (소유자 HUD 안내용)
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	bool IsDismantleBreaking() const { return bDismantleWillBreak; }
 
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -293,4 +314,32 @@ private:
 	double JoinStartTime = 0.0;
 
 	bool bLocalJoinRequested = false;
+
+	// ── 해체 ──
+	UFUNCTION(Server, Reliable)
+	void Server_BeginDismantle(ASOMaterial* Material);
+
+	UFUNCTION(Server, Reliable)
+	void Server_CancelDismantle();
+
+	// 서버: 거리·조준·위에 사람 여부를 다시 확인한다
+	bool IsDismantleStillValid(const ASOMaterial* Material) const;
+	void CheckDismantle();
+	void CompleteDismantle();
+	void ClearDismantle();
+
+	// E를 이만큼(초) 누르고 있어야 해체된다
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Dismantle", meta = (ClampMin = "0.1"))
+	float DismantleHoldTime = 2.f;
+
+	// 해체 진행도 (소유자에게만 복제. 접합 게이지와 같은 구조)
+	UPROPERTY(Replicated)
+	FSOJoinProgress DismantleProgress;
+
+	UPROPERTY(Replicated)
+	bool bDismantleWillBreak = false;
+
+	TWeakObjectPtr<ASOMaterial> DismantleMaterial;
+	FTimerHandle DismantleCompleteTimer;
+	FTimerHandle DismantleCheckTimer;
 };

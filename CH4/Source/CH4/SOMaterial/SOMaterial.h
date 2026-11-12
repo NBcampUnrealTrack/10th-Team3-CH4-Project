@@ -25,6 +25,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Templates/Function.h"
+#include "Engine/NetSerialization.h"
 #include "SOMaterial.generated.h"
 
 class ACharacter;
@@ -44,7 +45,7 @@ enum class EMaterialState : uint8
 	Carried,
 	Supported,
 	Joined,
-	Cantilever,
+	Cantilever, 
 	PendingRelease
 };
 
@@ -173,6 +174,28 @@ public:
 	// 판자가 지금 접합을 더 받을 수 있는 상태인지
 	bool CanAcceptJoint() const;
 
+	// ── 해체 (E 길게) ──
+	// 고정된(Cantilever/Joined) 판자인지. 클라이언트도 복제된 상태로 판단할 수 있다
+	bool IsDismantleTarget() const;
+
+	// 지금 해체할 수 있는지 (서버): 고정된 판자이고 위에 사람이 없을 때
+	bool CanDismantle() const { return IsDismantleTarget() && !HasRider(); }
+
+	// (서버) 접합을 모두 풀고 판자를 긴 축 방향으로 ShortenRatio만큼 줄여 Free로 떨어뜨린다.
+	// 이미 MaxShortenCount번 해체한 판자면 파손(제거)한다
+	void Dismantle();
+
+	// 지금까지 해체된 횟수
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	int32 GetDismantleCount() const { return DismantleCount; }
+
+	// 다음 해체에서 부서지는지 (HUD 안내용)
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	bool WillBreakOnDismantle() const { return DismantleCount >= MaxShortenCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	int32 GetMaxShortenCount() const { return MaxShortenCount; }
+
 	UStaticMeshComponent* GetMeshComponent() const { return MeshComponent; }
 
 	UFUNCTION(BlueprintPure, Category = "Joint")
@@ -231,6 +254,31 @@ private:
 	// 닿은 면의 기울기 허용. 조준한 면 방향과 이 값 이상 비슷하면 같은 면으로 본다 (0.7 ≈ 45도, 이전 0.98 ≈ 11도)
 	UPROPERTY(EditDefaultsOnly, Category = "Joint|Contact", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float JoinNormalDotMin = 0.7f;
+
+	// ── 해체 ──
+	// 해체할 때마다 긴 축 길이에 곱하는 비율 (0.75 = 25% 짧아짐)
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Dismantle", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float ShortenRatio = 0.75f;
+
+	// 짧아지며 해체되는 최대 횟수. 이만큼 해체된 판자를 또 해체하면 부서진다
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Dismantle", meta = (ClampMin = "0"))
+	int32 MaxShortenCount = 2;
+
+	UPROPERTY(Replicated)
+	uint8 DismantleCount = 0;
+
+	// 해체로 바뀐 스케일. 위치 복제를 끈 액터라 스케일을 따로 복제한다 (0이면 바뀐 적 없음)
+	UPROPERTY(ReplicatedUsing = OnRep_PieceScale)
+	FVector_NetQuantize100 PieceScale = FVector::ZeroVector;
+
+	UFUNCTION()
+	void OnRep_PieceScale();
+
+	// 판자 가운데를 유지한 채 긴 축만 ShortenRatio만큼 줄인다 (서버)
+	void ShortenAlongLongAxis();
+
+	// 해체 직후 판자를 반드시 Free(물리)로 놓는다. 겹치면 PushDirection으로 조금씩 밀어 빈 자리를 찾는다 (서버)
+	void ReleaseAfterDismantle(const FVector& PushDirection);
 
 	UFUNCTION()
 	void OnRep_Joints();

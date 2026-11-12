@@ -32,6 +32,8 @@ void USOMaterialInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 	DOREPLIFETIME_CONDITION(ThisClass, JoinProgress, COND_OwnerOnly);
 	DOREPLIFETIME(ThisClass, SupportedMaterial);
 	DOREPLIFETIME_CONDITION(ThisClass, bSupportReachWarning, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, DismantleProgress, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, bDismantleWillBreak, COND_OwnerOnly);
 }
 
 void USOMaterialInteractionComponent::RequestGrab()
@@ -361,6 +363,7 @@ void USOMaterialInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlay
 		CancelJoin();
 		EndSupport();
 		ReleaseCarried(true);
+		ClearDismantle();
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -655,6 +658,161 @@ void USOMaterialInteractionComponent::Server_CancelJoin_Implementation()
 {
 	CancelJoin();
 }
+
+#pragma region Dismantle
+ASOMaterial* USOMaterialInteractionComponent::FindDismantleTarget() const
+{
+	ACharacter* Me = GetOwnerCharacter();
+	const AController* Controller = IsValid(Me) ? Me->GetController() : nullptr;
+	if (!Controller || MaxGrabDistance <= 0.f)
+	{
+		return nullptr;
+	}
+
+	// 잡기와 같은 조준·사거리 (화면 중앙, 캐릭터에서 MaxGrabDistance 안)
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const double TraceLength = static_cast<double>(MaxGrabDistance) + FVector::Dist(ViewLocation, Me->GetActorLocation());
+
+	FHitResult Hit;
+	if (!TraceGrabSurface(ViewLocation, ViewLocation + ViewRotation.Vector() * TraceLength, Hit))
+	{
+		return nullptr;
+	}
+
+	ASOMaterial* Material = Cast<ASOMaterial>(Hit.GetActor());
+	return IsValid(Material) && Material->IsDismantleTarget() && IsGrabPointInRange(*Me, Hit.ImpactPoint)
+		? Material : nullptr;
+}
+
+bool USOMaterialInteractionComponent::TryRequestBeginDismantle()
+{
+	const ACharacter* Me = GetOwnerCharacter();
+	if (!Me || !Me->IsLocallyControlled() || CarriedMaterial || IsDismantling())
+	{
+		return false;
+	}
+
+	ASOMaterial* Target = FindDismantleTarget();
+	if (!Target)
+	{
+		return false;
+	}
+
+	Server_BeginDismantle(Target);
+	return true;
+}
+
+void USOMaterialInteractionComponent::RequestCancelDismantle()
+{
+	const ACharacter* Me = GetOwnerCharacter();
+	if (Me && Me->IsLocallyControlled())
+	{
+		Server_CancelDismantle();
+	}
+}
+
+float USOMaterialInteractionComponent::GetDismantleProgress() const
+{
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (!IsDismantling() || !GameState)
+	{
+		return 0.f;
+	}
+
+	const double Elapsed = GameState->GetServerWorldTimeSeconds() - DismantleProgress.StartServerTime;
+	return FMath::Clamp(static_cast<float>(Elapsed / DismantleProgress.HoldTime), 0.f, 1.f);
+}
+
+bool USOMaterialInteractionComponent::IsDismantleStillValid(const ASOMaterial* Material) const
+{
+	ACharacter* Me = GetOwnerCharacter();
+	if (!IsValid(Me) || !IsValid(Material) || !Material->IsDismantleTarget())
+	{
+		return false;
+	}
+
+	// 서버도 클라이언트 카메라 위치를 알고 있으므로 같은 조준 검사를 한다 (시선을 돌리거나 멀어지면 취소)
+	return FindDismantleTarget() == Material;
+}
+
+void USOMaterialInteractionComponent::Server_BeginDismantle_Implementation(ASOMaterial* Material)
+{
+	if (IsDismantling() || CarriedMaterial || !IsDismantleStillValid(Material))
+	{
+		return;
+	}
+
+	if (Material->HasRider())
+	{
+		Client_JoinRejected(EJoinRejectReason::HasRider);
+		return;
+	}
+
+	DismantleMaterial = Material;
+	bDismantleWillBreak = Material->WillBreakOnDismantle();
+	DismantleProgress.HoldTime = DismantleHoldTime;
+	// 클라이언트 게이지가 GetServerWorldTimeSeconds 기준으로 계산하므로 같은 시계를 쓴다
+	const AGameStateBase* GameState = GetWorld()->GetGameState();
+	DismantleProgress.StartServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	Timers.SetTimer(DismantleCompleteTimer, this, &ThisClass::CompleteDismantle, DismantleHoldTime, false);
+	Timers.SetTimer(DismantleCheckTimer, this, &ThisClass::CheckDismantle, 0.2f, true);
+}
+
+void USOMaterialInteractionComponent::Server_CancelDismantle_Implementation()
+{
+	ClearDismantle();
+}
+
+void USOMaterialInteractionComponent::CheckDismantle()
+{
+	const ASOMaterial* Material = DismantleMaterial.Get();
+	if (!IsDismantleStillValid(Material))
+	{
+		ClearDismantle();
+		Client_JoinRejected(EJoinRejectReason::Interrupted);
+		return;
+	}
+
+	if (Material->HasRider())
+	{
+		ClearDismantle();
+		Client_JoinRejected(EJoinRejectReason::HasRider);
+	}
+}
+
+void USOMaterialInteractionComponent::CompleteDismantle()
+{
+	ASOMaterial* Material = DismantleMaterial.Get();
+	const bool bValid = IsDismantleStillValid(Material) && !Material->HasRider();
+	ClearDismantle();
+
+	if (bValid)
+	{
+		Material->Dismantle();
+	}
+	else
+	{
+		Client_JoinRejected(EJoinRejectReason::Interrupted);
+	}
+}
+
+void USOMaterialInteractionComponent::ClearDismantle()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DismantleCompleteTimer);
+		World->GetTimerManager().ClearTimer(DismantleCheckTimer);
+	}
+
+	DismantleMaterial.Reset();
+	DismantleProgress = FSOJoinProgress();
+	bDismantleWillBreak = false;
+}
+#pragma endregion
 
 void USOMaterialInteractionComponent::Client_JoinRejected_Implementation(EJoinRejectReason Reason)
 {

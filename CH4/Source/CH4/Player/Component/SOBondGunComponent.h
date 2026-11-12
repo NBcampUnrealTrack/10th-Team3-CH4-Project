@@ -36,6 +36,7 @@ class UPrimitiveComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
 class USOInventoryComponent;
+class UWorld;
 
 // 표면에 묻은 본드 한 방울. 붙은 컴포넌트 기준 위치라서 판자가 움직이면 같이 따라간다
 USTRUCT()
@@ -99,6 +100,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "BondGun")
 	bool IsEquipped() const { return bEquipped; }
+
+	// (서버) 모든 플레이어의 본드 방울 중 Component에 묻은 것을 지운다. 판자를 해체할 때 사용
+	static void RemoveDepositsOn(UWorld* World, const UPrimitiveComponent* Component);
 
 	UFUNCTION(BlueprintPure, Category = "BondGun")
 	bool IsSpraying() const { return bSpraying; }

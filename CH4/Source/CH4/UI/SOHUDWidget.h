@@ -145,6 +145,20 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	FText NailRefillPromptText = NSLOCTEXT("SOHUD", "NailRefillPrompt", "좌클릭: 네일건 충전");
 
+	// ── 해체 (E 길게) ──
+	// 고정된 판자를 조준했을 때. {0} = 짧아지며 해체할 수 있는 남은 횟수
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText DismantleAimPromptText = NSLOCTEXT("SOHUD", "DismantleAimPrompt", "E 길게: 해체 (판자가 짧아짐 · 남은 횟수 {0})");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText DismantleAimBreakPromptText = NSLOCTEXT("SOHUD", "DismantleAimBreakPrompt", "E 길게: 해체 (이 판자는 부서져요)");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText DismantlingPromptText = NSLOCTEXT("SOHUD", "DismantlingPrompt", "해체 중... E를 계속 누르세요");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText DismantleBreakingPromptText = NSLOCTEXT("SOHUD", "DismantleBreakingPrompt", "해체 중... 판자가 부서집니다");
+
 	// 못을 쏜 뒤 결과(고정됨·실패 이유)를 보여 주는 시간(초)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "0.0"))
 	float NailResultShowTime = 1.5f;

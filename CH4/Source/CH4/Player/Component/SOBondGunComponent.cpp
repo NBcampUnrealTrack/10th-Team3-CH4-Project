@@ -166,6 +166,26 @@ void USOBondGunComponent::ForceUnequip()
 	RefreshGunVisual();
 }
 
+void USOBondGunComponent::RemoveDepositsOn(UWorld* World, const UPrimitiveComponent* Component)
+{
+	if (!World || !Component)
+	{
+		return;
+	}
+
+	for (TActorIterator<APawn> It(World); It; ++It)
+	{
+		USOBondGunComponent* Gun = It->FindComponentByClass<USOBondGunComponent>();
+		if (Gun && Gun->GetOwner() && Gun->GetOwner()->HasAuthority())
+		{
+			Gun->Deposits.RemoveAll([Component](const FSOBondDeposit& Deposit)
+			{
+				return Deposit.AttachedTo == Component;
+			});
+		}
+	}
+}
+
 void USOBondGunComponent::OnRep_Equipped()
 {
 	RefreshGunVisual();

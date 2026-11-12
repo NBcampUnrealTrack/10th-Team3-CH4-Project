@@ -535,8 +535,14 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 	//  - 손으로 잡고(지지) 있으면: 손 놓기 (고정점이 없으면 판자가 떨어짐)
 	//  - 그 외: 조준한 판자 잡기
 	// 기존 "E 길게 눌러 접합"은 제거됨. 고정은 본드건(폼)과 못으로 한다.
+	// 고정된 판자를 조준하고 E를 길게 누르면 해체 (떼면 취소)
 	if (!InValue.Get<bool>())
 	{
+		if (bDismantleHeld)
+		{
+			bDismantleHeld = false;
+			MaterialInteractionComp->RequestCancelDismantle();
+		}
 		return;
 	}
 
@@ -566,6 +572,13 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 	if (MaterialInteractionComp->TryRequestGrab())
 	{
 		SelectHandSlot(ESOHandSlot::Empty);
+		return;
+	}
+
+	// 고정된 판자를 조준했으면 해체 시작 (E를 누르고 있는 동안 진행)
+	if (MaterialInteractionComp->TryRequestBeginDismantle())
+	{
+		bDismantleHeld = true;
 		return;
 	}
 

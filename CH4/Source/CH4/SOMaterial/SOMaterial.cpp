@@ -12,6 +12,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/StaticMesh.h"
 #include "SOMaterialInteractionComponent.h"
+#include "Player/Component/SOBondGunComponent.h"
 
 namespace
 {
@@ -112,6 +113,8 @@ void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(ThisClass, RepState);
 	DOREPLIFETIME(ThisClass, Assistant);
 	DOREPLIFETIME(ThisClass, Joints);
+	DOREPLIFETIME(ThisClass, DismantleCount);
+	DOREPLIFETIME(ThisClass, PieceScale);
 }
 
 void ASOMaterial::BeginPlay()
@@ -1162,6 +1165,115 @@ void ASOMaterial::OnRep_Joints()
 {
 	NotifyJointsChanged();
 }
+
+#pragma region Dismantle
+bool ASOMaterial::IsDismantleTarget() const
+{
+	const EMaterialState State = GetState();
+	return State == EMaterialState::Cantilever || State == EMaterialState::Joined;
+}
+
+void ASOMaterial::Dismantle()
+{
+	if (!HasAuthority() || !IsDismantleTarget())
+	{
+		return;
+	}
+
+	// 이 판자에 묻은 본드 방울은 지운다 (남겨 두면 다시 뿌릴 때 곧바로 붙어 버린다)
+	USOBondGunComponent::RemoveDepositsOn(GetWorld(), MeshComponent);
+
+	// 이미 최대 횟수만큼 짧아진 판자는 부서진다
+	if (DismantleCount >= MaxShortenCount)
+	{
+		Destroy();
+		return;
+	}
+
+	// 붙어 있던 면들의 바깥 방향 (FaceNormal은 표면에서 판자 쪽을 향한다). 겹침을 피해 밀어낼 때 쓴다
+	FVector PushDirection = FVector::ZeroVector;
+	for (const FSOJointRecord& Joint : Joints)
+	{
+		PushDirection += Joint.FaceNormal;
+	}
+	PushDirection = PushDirection.GetSafeNormal();
+
+	++DismantleCount;
+	Joints.Empty();
+	ShortenAlongLongAxis();
+
+	// 고정이 풀린 판자는 물리로 떨어진다
+	ReleaseAfterDismantle(PushDirection);
+	NotifyJointsChanged();
+}
+
+void ASOMaterial::ShortenAlongLongAxis()
+{
+	const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+	if (!Mesh)
+	{
+		return;
+	}
+
+	// 스케일까지 반영한 가장 긴 축 = 판자 길이 방향
+	const FBoxSphereBounds Bounds = Mesh->GetBounds();
+	FVector Scale = GetActorScale3D();
+	const FVector ScaledExtent = Bounds.BoxExtent * Scale.GetAbs();
+	int32 LongAxis = ScaledExtent.X >= ScaledExtent.Y ? 0 : 1;
+	if (ScaledExtent.Z > ScaledExtent[LongAxis])
+	{
+		LongAxis = 2;
+	}
+
+	// 피벗이 판자 가운데가 아닐 수 있으므로, 줄인 뒤 가운데가 같은 자리에 오도록 위치를 맞춘다
+	const FVector CenterBefore = GetActorTransform().TransformPosition(Bounds.Origin);
+	Scale[LongAxis] *= ShortenRatio;
+	SetActorScale3D(Scale);
+	const FVector CenterAfter = GetActorTransform().TransformPosition(Bounds.Origin);
+	SetActorLocation(GetActorLocation() + (CenterBefore - CenterAfter), false, nullptr, ETeleportType::TeleportPhysics);
+
+	PieceScale = Scale;
+}
+
+void ASOMaterial::ReleaseAfterDismantle(const FVector& PushDirection)
+{
+	// 고정돼 있던 판자는 벽·바닥에 붙어 있어서 일반 놓기(SetState(Free))로는 겹침 검사에 걸려
+	// PendingRelease(놓기 대기)에 머물고, 그 상태에서는 다시 잡을 수 없다. 해체는 반드시 Free로 끝낸다
+	const FTransform Current = GetActorTransform();
+	FTransform ReleasePose;
+
+	// 1) 지금 자리 또는 기존 놓기 규칙(사람만 겹치면 위로 올리기)으로 빈 자리가 있으면 거기
+	bool bFound = FindReleasePose(Current, true, ReleasePose);
+
+	// 2) 붙어 있던 면 바깥쪽으로 조금씩 밀어서 빈 자리 찾기
+	if (!bFound && !PushDirection.IsNearlyZero())
+	{
+		constexpr float MaxPush = 40.f;
+		for (float Offset = 2.f; Offset <= MaxPush && !bFound; Offset += 2.f)
+		{
+			FTransform Candidate = Current;
+			Candidate.AddToTranslation(PushDirection * Offset);
+			bool bNonPawnBlocker = false;
+			if (!HasReleaseBlocker(Candidate, bNonPawnBlocker))
+			{
+				ReleasePose = Candidate;
+				bFound = true;
+			}
+		}
+	}
+
+	// 3) 그래도 겹치면 그 자리에서 물리를 켠다. 겹친 부분은 물리 엔진이 밀어낸다
+	ReleaseFromPose(bFound ? ReleasePose : Current);
+}
+
+void ASOMaterial::OnRep_PieceScale()
+{
+	if (!PieceScale.IsZero())
+	{
+		SetActorScale3D(PieceScale);
+	}
+}
+#pragma endregion
 
 void ASOMaterial::NotifyJointsChanged()
 {

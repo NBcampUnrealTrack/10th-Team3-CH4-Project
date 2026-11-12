@@ -11,6 +11,7 @@
 #include "../Player/Component/SOBondGunComponent.h"
 #include "../Player/Component/SONailGunComponent.h"
 #include "../SOInventory/SOInventoryTypes.h"
+#include "../SOMaterial/SOMaterial.h"
 #include "../Player/Character/SOPlayerCharacter.h"
 #include "../Player/Controller/SOPlayerController.h"
 #include "SOItemSlotWidget.h"
@@ -146,7 +147,8 @@ FText USOHUDWidget::GetJoinRejectText(EJoinRejectReason Reason)
 	case EJoinRejectReason::NoSurface:    return NSLOCTEXT("SOHUD", "JoinNoSurface", "판자 끝에 붙일 면이 없습니다");
 	case EJoinRejectReason::SlotBusy:     return NSLOCTEXT("SOHUD", "JoinSlotBusy", "다른 작업 중인 슬롯입니다");
 	case EJoinRejectReason::TooEarly:     return NSLOCTEXT("SOHUD", "JoinTooEarly", "조금 더 누르고 있어야 합니다");
-	case EJoinRejectReason::Interrupted:  return NSLOCTEXT("SOHUD", "JoinInterrupted", "접합이 중단되었습니다");
+	case EJoinRejectReason::Interrupted:  return NSLOCTEXT("SOHUD", "JoinInterrupted", "작업이 중단되었습니다");
+	case EJoinRejectReason::HasRider:     return NSLOCTEXT("SOHUD", "DismantleHasRider", "판자 위에 사람이 있어 해체할 수 없습니다");
 	default:                              return FText::GetEmpty();
 	}
 }
@@ -259,9 +261,11 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 
 	// 접합 게이지: 기존 E 접합 또는 본드건 분사 진행도 중 진행 중인 쪽을 보여 준다
 	const bool bLegacyJoining = Interaction && Interaction->IsJoining();
+	const bool bDismantling = Interaction && Interaction->IsDismantling();
 	const bool bBondJoining = Gun && Gun->IsSpraying() && Gun->GetSprayProgress() > 0.f;
-	const bool bJoining = bLegacyJoining || bBondJoining;
+	const bool bJoining = bLegacyJoining || bDismantling || bBondJoining;
 	const float Progress = bLegacyJoining ? Interaction->GetJoinProgress()
+		: bDismantling ? Interaction->GetDismantleProgress()
 		: (bBondJoining ? Gun->GetSprayProgress() : 0.f);
 
 	if (bJoining != bLastJoining || (bJoining && FMath::Abs(Progress - LastJoinProgress) >= JoinProgressEpsilon))
@@ -277,6 +281,10 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 		if (bLegacyJoining)
 		{
 			Prompt = JoinPromptText;
+		}
+		else if (bDismantling)
+		{
+			Prompt = Interaction->IsDismantleBreaking() ? DismantleBreakingPromptText : DismantlingPromptText;
 		}
 		else if (Interaction->GetCarriedMaterial())
 		{
@@ -334,6 +342,18 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 		else if (Interaction->IsSupporting())
 		{
 			Prompt = Interaction->IsSupportReachWarningActive() ? SupportReachWarningPromptText : SupportPromptText;
+		}
+
+		// 아무 안내도 없을 때 고정된 판자를 조준하고 있으면 해체 안내 (남은 해체 횟수 또는 부서짐)
+		if (Prompt.IsEmpty())
+		{
+			if (const ASOMaterial* Target = Interaction->FindDismantleTarget())
+			{
+				Prompt = Target->WillBreakOnDismantle()
+					? DismantleAimBreakPromptText
+					: FText::Format(DismantleAimPromptText,
+						FText::AsNumber(Target->GetMaxShortenCount() - Target->GetDismantleCount()));
+			}
 		}
 	}
 
