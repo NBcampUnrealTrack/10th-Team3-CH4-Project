@@ -114,6 +114,11 @@ struct FSOJointRecord
 	UPROPERTY(BlueprintReadOnly, Category = "Joint")
 	bool bUnbreakable = false;
 
+	// 판자 안에서 접합마다 다른 번호. 못 머리(FSONailMark)가 어느 접합에 속하는지 가리킨다
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	int32 JointId = 0;
+
+	// 붙은 대상: 벽·바닥(정적) 또는 이미 고정된 다른 판자의 메시 (서버 전용)
 	UPROPERTY(NotReplicated)
 	TWeakObjectPtr<UPrimitiveComponent> AttachedTo;
 
@@ -136,6 +141,10 @@ struct FSONailMark
 	// 못이 들어간 면의 바깥 방향 (판자 기준, 스케일 제외)
 	UPROPERTY()
 	FVector_NetQuantizeNormal LocalNormal = FVector::UpVector;
+
+	// 이 못이 만든 접합 (FSOJointRecord::JointId). 그 접합이 사라지면 못 머리도 지운다
+	UPROPERTY()
+	int32 JointId = 0;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnJointsChanged);
@@ -210,8 +219,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
 	int32 GetMaxShortenCount() const { return MaxShortenCount; }
 
-	// (서버) 못이 판자에 들어간 자리에 못 머리를 남긴다. 해체하면 모두 지워진다
+	// (서버) 방금 만든 접합에 속하는 못 머리를 남긴다 (못이 들어간 자리. 다른 판자 표면 위일 수도 있음).
+	// 그 접합이 사라지면 못 머리도 지워진다
 	void AddNailMark(const FVector& WorldPoint, const FVector& WorldNormal);
+
+	// ── 판자끼리 고정 ──
+	// 다른 판자를 붙일 수 있는 받침인지: 벽·바닥이나 다른 판자에 고정된 상태
+	bool IsFixedAnchor() const { return IsDismantleTarget() && Joints.Num() > 0; }
+
+	// (서버) Removed 판자가 없어지면 벽·바닥까지 접합이 이어지지 않게 되는 고정 판자들 (Removed 제외)
+	static TArray<ASOMaterial*> ComputeCollapse(UWorld* World, const ASOMaterial* Removed);
+
+	// (서버) Removed 판자가 사라진 뒤 구조를 다시 검사한다: 끊긴 접합은 지우고,
+	// 벽·바닥까지 이어지지 않는 판자는 떨어뜨린다 (폼·못 머리도 정리)
+	static void RevalidateStructures(UWorld* World, const ASOMaterial* Removed);
 
 	UStaticMeshComponent* GetMeshComponent() const { return MeshComponent; }
 
@@ -314,6 +335,22 @@ private:
 	void OnRep_NailMarks();
 
 	void RefreshNailHeads();
+
+	// 없어진 접합에 속한 못 머리를 지운다
+	void PruneNailMarks();
+
+	// 다음에 쓸 접합 번호 (서버)
+	int32 NextJointId = 1;
+
+	// 받침이 사라져 떨어진다 (서버): 접합·못 머리·폼을 지우고 그 자리에서 물리를 켠다.
+	// 같이 떨어지는 판자끼리 겹쳐 튕기지 않게 잠깐 판자끼리 충돌을 끈다
+	void CollapseFromStructure();
+	void RestorePlankCollision();
+	FTimerHandle CollapseCollisionTimer;
+
+	// 판자끼리 충돌을 끄는 시간(초)
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Collapse", meta = (ClampMin = "0.0"))
+	float CollapseNoCollideTime = 0.3f;
 
 	// 판자 가운데를 유지한 채 긴 축만 ShortenRatio만큼 줄인다 (서버)
 	void ShortenAlongLongAxis();

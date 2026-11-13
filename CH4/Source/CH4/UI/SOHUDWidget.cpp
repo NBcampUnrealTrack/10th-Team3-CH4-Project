@@ -148,7 +148,7 @@ FText USOHUDWidget::GetJoinRejectText(EJoinRejectReason Reason)
 	case EJoinRejectReason::SlotBusy:     return NSLOCTEXT("SOHUD", "JoinSlotBusy", "다른 작업 중인 슬롯입니다");
 	case EJoinRejectReason::TooEarly:     return NSLOCTEXT("SOHUD", "JoinTooEarly", "조금 더 누르고 있어야 합니다");
 	case EJoinRejectReason::Interrupted:  return NSLOCTEXT("SOHUD", "JoinInterrupted", "작업이 중단되었습니다");
-	case EJoinRejectReason::HasRider:     return NSLOCTEXT("SOHUD", "DismantleHasRider", "판자 위에 사람이 있어 해체할 수 없습니다");
+	case EJoinRejectReason::HasRider:     return NSLOCTEXT("SOHUD", "DismantleHasRider2", "이 판자나 연결된 판자 위에 사람이 있어 해체할 수 없습니다");
 	default:                              return FText::GetEmpty();
 	}
 }
@@ -285,6 +285,12 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 		else if (bDismantling)
 		{
 			Prompt = Interaction->IsDismantleBreaking() ? DismantleBreakingPromptText : DismantlingPromptText;
+
+			// 이 판자에 매달린 판자도 같이 떨어지면 알려 준다
+			if (const int32 CollapseCount = Interaction->GetDismantleCollapseCount(); CollapseCount > 0)
+			{
+				Prompt = FText::Format(DismantleCollapsePromptFmt, Prompt, FText::AsNumber(CollapseCount));
+			}
 		}
 		else if (Interaction->GetCarriedMaterial())
 		{

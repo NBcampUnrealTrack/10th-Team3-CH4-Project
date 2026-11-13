@@ -314,6 +314,9 @@ private:
 	int32 LastFoamCount = INDEX_NONE;
 	bool bFoamWasGrowing = false;
 
+	// 방울이 묻은 움직일 수 있는 물체들의 위치 해시. 바뀌면(물체가 움직이면) 다시 그린다
+	uint32 LastFoamMoveHash = 0;
+
 	// 이 화면에서 방울을 처음 본 시각 (방울 키 → 월드 시간). 부풀기 애니메이션의 시작점
 	TMap<uint32, double> FoamBirthTimes;
 

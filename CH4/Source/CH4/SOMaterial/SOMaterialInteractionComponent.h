@@ -174,6 +174,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
 	bool IsDismantleBreaking() const { return bDismantleWillBreak; }
 
+	// 진행 중인 해체로 같이 떨어질, 이 판자에 매달린 판자 수 (소유자 HUD 안내용)
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	int32 GetDismantleCollapseCount() const { return DismantleCollapseCount; }
+
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -338,6 +342,12 @@ private:
 
 	UPROPERTY(Replicated)
 	bool bDismantleWillBreak = false;
+
+	UPROPERTY(Replicated)
+	uint8 DismantleCollapseCount = 0;
+
+	// 서버: 해체하는 판자나 같이 떨어질 판자 위에 사람이 있는지. OutCollapseCount = 같이 떨어질 판자 수
+	bool HasRiderOnDismantle(const ASOMaterial* Material, int32& OutCollapseCount) const;
 
 	TWeakObjectPtr<ASOMaterial> DismantleMaterial;
 	FTimerHandle DismantleCompleteTimer;

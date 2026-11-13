@@ -159,6 +159,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	FText DismantleBreakingPromptText = NSLOCTEXT("SOHUD", "DismantleBreakingPrompt", "해체 중... 판자가 부서집니다");
 
+	// 해체 중 문구 뒤에 붙는다. {0} = 해체 중 문구, {1} = 같이 떨어질 판자 수
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText DismantleCollapsePromptFmt = NSLOCTEXT("SOHUD", "DismantleCollapsePrompt", "{0} · 연결된 판자 {1}개도 떨어져요");
+
 	// 못을 쏜 뒤 결과(고정됨·실패 이유)를 보여 주는 시간(초)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "0.0"))
 	float NailResultShowTime = 1.5f;

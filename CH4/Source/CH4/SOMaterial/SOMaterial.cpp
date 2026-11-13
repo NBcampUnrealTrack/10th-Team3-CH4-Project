@@ -866,6 +866,7 @@ bool ASOMaterial::TryCommitStaticJoint(
 	Record.AttachedTo = Surface;
 	Record.FacePoint = FacePoint;
 	Record.FaceNormal = FaceNormal;
+	Record.JointId = NextJointId++;
 
 	// 차감이 성공하기 전에는 접합 완료 알림을 보내지 않는다.
 	Joints.Add(Record);
@@ -893,16 +894,25 @@ bool ASOMaterial::CanAcceptJoint() const
 bool ASOMaterial::CanJoinToSurface(const UPrimitiveComponent* Surface) const
 {
 	if (!IsValid(Surface) ||
-		Surface->Mobility != EComponentMobility::Static ||
-		Surface->IsSimulatingPhysics() ||
 		Surface->GetCollisionResponseToChannel(MeshComponent->GetCollisionObjectType()) != ECR_Block)
 	{
 		return false;
 	}
 
 	const AActor* SurfaceActor = Surface->GetOwner();
-	return IsValid(SurfaceActor) && !SurfaceActor->IsA<ASOMaterial>() &&
-		!SurfaceActor->ActorHasTag(NoJointTag) && !Surface->ComponentHasTag(NoJointTag);
+	if (!IsValid(SurfaceActor) || SurfaceActor->ActorHasTag(NoJointTag) || Surface->ComponentHasTag(NoJointTag))
+	{
+		return false;
+	}
+
+	// 판자끼리 고정: 이미 벽·바닥(또는 다른 판자)에 고정된 판자는 받침이 된다. 떠 있는 판자끼리는 붙지 않는다
+	if (const ASOMaterial* OtherPlank = Cast<ASOMaterial>(SurfaceActor))
+	{
+		return OtherPlank != this && Surface == OtherPlank->GetMeshComponent() && OtherPlank->IsFixedAnchor();
+	}
+
+	// 그 외: 움직이지 않는 벽·바닥
+	return Surface->Mobility == EComponentMobility::Static && !Surface->IsSimulatingPhysics();
 }
 
 bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector& FoamPoint, const FVector& FaceNormal,
@@ -944,6 +954,7 @@ bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector
 	Record.AttachedTo = const_cast<UPrimitiveComponent*>(Surface);
 	Record.FacePoint = FoamPoint;
 	Record.FaceNormal = FaceNormal;
+	Record.JointId = NextJointId++;
 
 	// 차감이 성공하기 전에는 접합 완료 알림을 보내지 않는다.
 	Joints.Add(Record);
@@ -1199,10 +1210,12 @@ void ASOMaterial::Dismantle()
 	// 이 판자에 묻은 본드 방울은 지운다 (남겨 두면 다시 뿌릴 때 곧바로 붙어 버린다)
 	USOBondGunComponent::RemoveDepositsOn(GetWorld(), MeshComponent);
 
-	// 이미 최대 횟수만큼 짧아진 판자는 부서진다
+	// 이미 최대 횟수만큼 짧아진 판자는 부서진다. 이 판자에 매달려 있던 판자들도 다시 검사한다
 	if (DismantleCount >= MaxShortenCount)
 	{
+		UWorld* World = GetWorld();
 		Destroy();
+		RevalidateStructures(World, this);
 		return;
 	}
 
@@ -1223,6 +1236,9 @@ void ASOMaterial::Dismantle()
 	// 고정이 풀린 판자는 물리로 떨어진다
 	ReleaseAfterDismantle(PushDirection);
 	NotifyJointsChanged();
+
+	// 이 판자를 받침으로 쓰던 판자들: 접합을 지우고, 벽·바닥까지 이어지지 않으면 같이 떨어진다
+	RevalidateStructures(GetWorld(), this);
 }
 
 void ASOMaterial::ShortenAlongLongAxis()
@@ -1294,8 +1310,169 @@ void ASOMaterial::AddNailMark(const FVector& WorldPoint, const FVector& WorldNor
 	FSONailMark& Mark = NailMarks.AddDefaulted_GetRef();
 	Mark.LocalPosition = GetActorTransform().InverseTransformPosition(WorldPoint);
 	Mark.LocalNormal = GetActorTransform().InverseTransformVectorNoScale(WorldNormal);
+	// 바로 전에 만든 접합에 속한다 (네일건이 TryCommitFoamJoint 직후 호출)
+	Mark.JointId = Joints.Num() > 0 ? Joints.Last().JointId : 0;
 	RefreshNailHeads();
 }
+
+void ASOMaterial::PruneNailMarks()
+{
+	const int32 Removed = NailMarks.RemoveAll([this](const FSONailMark& Mark)
+	{
+		return !Joints.ContainsByPredicate([&Mark](const FSOJointRecord& Joint)
+		{
+			return Joint.JointId == Mark.JointId;
+		});
+	});
+	if (Removed > 0)
+	{
+		RefreshNailHeads();
+	}
+}
+
+#pragma region Structure
+TArray<ASOMaterial*> ASOMaterial::ComputeCollapse(UWorld* World, const ASOMaterial* Removed)
+{
+	TArray<ASOMaterial*> Collapse;
+	if (!World)
+	{
+		return Collapse;
+	}
+
+	// 고정된 판자들 (Removed는 이미 없는 것으로 본다)
+	TArray<ASOMaterial*> Fixed;
+	for (TActorIterator<ASOMaterial> It(World); It; ++It)
+	{
+		ASOMaterial* Plank = *It;
+		if (IsValid(Plank) && Plank != Removed && Plank->IsFixedAnchor())
+		{
+			Fixed.Add(Plank);
+		}
+	}
+
+	// 벽·바닥(판자가 아닌 정적 표면)에 직접 붙은 판자부터 시작해서, 받침이 이어진 판자를 모두 찾는다
+	TSet<const ASOMaterial*> Grounded;
+	for (ASOMaterial* Plank : Fixed)
+	{
+		for (const FSOJointRecord& Joint : Plank->Joints)
+		{
+			const UPrimitiveComponent* Surface = Joint.AttachedTo.Get();
+			if (IsValid(Surface) && IsValid(Surface->GetOwner()) && !Surface->GetOwner()->IsA<ASOMaterial>())
+			{
+				Grounded.Add(Plank);
+				break;
+			}
+		}
+	}
+
+	bool bChanged = true;
+	while (bChanged)
+	{
+		bChanged = false;
+		for (ASOMaterial* Plank : Fixed)
+		{
+			if (Grounded.Contains(Plank))
+			{
+				continue;
+			}
+			for (const FSOJointRecord& Joint : Plank->Joints)
+			{
+				const UPrimitiveComponent* Surface = Joint.AttachedTo.Get();
+				const ASOMaterial* Anchor = IsValid(Surface) ? Cast<ASOMaterial>(Surface->GetOwner()) : nullptr;
+				if (Anchor && Grounded.Contains(Anchor))
+				{
+					Grounded.Add(Plank);
+					bChanged = true;
+					break;
+				}
+			}
+		}
+	}
+
+	for (ASOMaterial* Plank : Fixed)
+	{
+		if (!Grounded.Contains(Plank))
+		{
+			Collapse.Add(Plank);
+		}
+	}
+	return Collapse;
+}
+
+void ASOMaterial::RevalidateStructures(UWorld* World, const ASOMaterial* Removed)
+{
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+
+	const TArray<ASOMaterial*> Collapse = ComputeCollapse(World, Removed);
+	const TSet<ASOMaterial*> CollapseSet(Collapse);
+
+	for (TActorIterator<ASOMaterial> It(World); It; ++It)
+	{
+		ASOMaterial* Plank = *It;
+		if (!IsValid(Plank) || Plank == Removed || !Plank->IsFixedAnchor() || CollapseSet.Contains(Plank))
+		{
+			continue;
+		}
+
+		// 남는 판자: 사라졌거나 떨어지는 판자에 붙어 있던 접합만 지운다 (벽까지 이어진 접합이 하나는 남아 있다)
+		const int32 RemovedCount = Plank->Joints.RemoveAll([Removed, &CollapseSet](const FSOJointRecord& Joint)
+		{
+			const UPrimitiveComponent* Surface = Joint.AttachedTo.Get();
+			if (!IsValid(Surface))
+			{
+				return true;
+			}
+			const ASOMaterial* Anchor = Cast<ASOMaterial>(Surface->GetOwner());
+			return Anchor && (Anchor == Removed || CollapseSet.Contains(const_cast<ASOMaterial*>(Anchor)) || !Anchor->IsFixedAnchor());
+		});
+
+		if (RemovedCount > 0 && Plank->Joints.Num() > 0)
+		{
+			Plank->SetState(Plank->Joints.Num() >= 2 ? EMaterialState::Joined : EMaterialState::Cantilever, nullptr);
+			Plank->PruneNailMarks();
+			Plank->NotifyJointsChanged();
+		}
+	}
+
+	for (ASOMaterial* Plank : Collapse)
+	{
+		Plank->CollapseFromStructure();
+	}
+}
+
+void ASOMaterial::CollapseFromStructure()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	// 떨어지는 판자에 묻은 폼도 지운다 (남겨 두면 근처에서 조금만 뿌려도 다시 붙는다)
+	USOBondGunComponent::RemoveDepositsOn(GetWorld(), MeshComponent);
+
+	Joints.Empty();
+	NailMarks.Empty();
+	RefreshNailHeads();
+
+	// 같이 떨어지는 판자들은 서로 맞닿아 있어서, 겹침 검사 없이 그 자리에서 물리를 켜고
+	// 잠깐 판자끼리(같은 오브젝트 채널) 충돌을 꺼서 서로 밀어내며 튕기지 않게 한다
+	const ECollisionChannel PlankChannel = MeshComponent->GetCollisionObjectType();
+	MeshComponent->SetCollisionResponseToChannel(PlankChannel, ECR_Ignore);
+	ReleaseFromPose(GetActorTransform());
+	NotifyJointsChanged();
+
+	GetWorldTimerManager().SetTimer(CollapseCollisionTimer, this, &ASOMaterial::RestorePlankCollision,
+		FMath::Max(CollapseNoCollideTime, 0.01f), false);
+}
+
+void ASOMaterial::RestorePlankCollision()
+{
+	MeshComponent->SetCollisionResponseToChannel(MeshComponent->GetCollisionObjectType(), ECR_Block);
+}
+#pragma endregion
 
 void ASOMaterial::OnRep_NailMarks()
 {

@@ -312,8 +312,9 @@ void USOBondGunComponent::UpdateFoamVisuals()
 	// 처음 그릴 때 이미 있던 방울(늦게 들어온 플레이어 등)은 다 자란 상태로 보여 준다
 	const bool bFirstUpdate = LastFoamCount == INDEX_NONE;
 
-	// 방울을 처음 본 시각 기록 + 사라진 방울 정리. 부푸는 중이거나 움직이는 물체에 묻은 방울이 있으면 다시 그린다
-	bool bHasMovable = false;
+	// 방울을 처음 본 시각 기록 + 사라진 방울 정리.
+	// 부푸는 중이거나, 방울이 묻은 물체가 실제로 움직였으면 다시 그린다 (고정된 판자·정적 표면은 움직이지 않음)
+	uint32 MoveHash = 0;
 	bool bGrowing = false;
 	TSet<uint32> AliveKeys;
 	AliveKeys.Reserve(Deposits.Num());
@@ -327,7 +328,18 @@ void USOBondGunComponent::UpdateFoamVisuals()
 		AliveKeys.Add(Key);
 		const double Birth = FoamBirthTimes.FindOrAdd(Key, bFirstUpdate ? Now - FullGrowTime : Now);
 		bGrowing |= (Now - Birth) < FullGrowTime;
-		bHasMovable |= Deposit.AttachedTo->Mobility != EComponentMobility::Static;
+
+		const ASOMaterial* Plank = Cast<ASOMaterial>(Deposit.AttachedTo->GetOwner());
+		const bool bCanMove = Deposit.AttachedTo->Mobility != EComponentMobility::Static && !(Plank && Plank->IsDismantleTarget());
+		if (bCanMove)
+		{
+			// 위치·회전을 1mm·작은 각도 단위로 묶어 해시 (미세한 떨림에는 다시 그리지 않음)
+			const FTransform& T = Deposit.AttachedTo->GetComponentTransform();
+			const FIntVector L(FMath::RoundToInt(T.GetLocation().X * 10.0), FMath::RoundToInt(T.GetLocation().Y * 10.0), FMath::RoundToInt(T.GetLocation().Z * 10.0));
+			const FQuat Q = T.GetRotation();
+			const FIntVector4 R(FMath::RoundToInt(Q.X * 1000.0), FMath::RoundToInt(Q.Y * 1000.0), FMath::RoundToInt(Q.Z * 1000.0), FMath::RoundToInt(Q.W * 1000.0));
+			MoveHash = HashCombine(MoveHash, HashCombine(GetTypeHash(L), GetTypeHash(R)));
+		}
 	}
 	for (auto It = FoamBirthTimes.CreateIterator(); It; ++It)
 	{
@@ -338,11 +350,12 @@ void USOBondGunComponent::UpdateFoamVisuals()
 	}
 
 	// 다 자란 뒤 한 번 더 그려서 마지막 크기로 맞춘다 (bFoamWasGrowing)
-	if (!bHasMovable && !bGrowing && !bFoamWasGrowing && LastFoamCount == Deposits.Num())
+	if (MoveHash == LastFoamMoveHash && !bGrowing && !bFoamWasGrowing && LastFoamCount == Deposits.Num())
 	{
 		return;
 	}
 	LastFoamCount = Deposits.Num();
+	LastFoamMoveHash = MoveHash;
 	bFoamWasGrowing = bGrowing;
 
 	if (!FoamInstances)
@@ -581,26 +594,32 @@ void USOBondGunComponent::EvaluateJoins(const FVector* SprayPoint)
 	const FVector Center = *SprayPoint;
 	const double RadiusSquared = FMath::Square(static_cast<double>(JoinBondRadius));
 
-	// 1) 중심 근처에 있는, 접합을 더 받을 수 있는 판자 중 가장 가까운 것
+	// 1) 중심 근처에 있는, 접합을 더 받을 수 있는 판자 중 가장 가까운 것.
+	//    판자끼리 고정: 근처에 아직 고정 안 된 판자가 있으면 그 판자를 붙일 대상으로 먼저 고르고,
+	//    이미 고정된 판자는 받침(벽 쪽)으로 쓴다
 	ASOMaterial* Material = nullptr;
 	FVector PlankPoint = FVector::ZeroVector;
-	double BestPlankDistance = RadiusSquared;
-	for (TActorIterator<ASOMaterial> It(World); It; ++It)
+	for (int32 Pass = 0; Pass < 2 && !Material; ++Pass)
 	{
-		ASOMaterial* Candidate = *It;
-		UStaticMeshComponent* Mesh = Candidate->GetMeshComponent();
-		if (!Candidate->CanAcceptJoint() || !Mesh)
+		const bool bUnfixedOnly = Pass == 0;
+		double BestPlankDistance = RadiusSquared;
+		for (TActorIterator<ASOMaterial> It(World); It; ++It)
 		{
-			continue;
-		}
+			ASOMaterial* Candidate = *It;
+			UStaticMeshComponent* Mesh = Candidate->GetMeshComponent();
+			if (!Candidate->CanAcceptJoint() || !Mesh || (bUnfixedOnly && Candidate->IsFixedAnchor()))
+			{
+				continue;
+			}
 
-		FVector Closest;
-		const float Distance = Mesh->GetClosestPointOnCollision(Center, Closest);
-		if (Distance >= 0.f && FMath::Square(static_cast<double>(Distance)) <= BestPlankDistance)
-		{
-			BestPlankDistance = FMath::Square(static_cast<double>(Distance));
-			Material = Candidate;
-			PlankPoint = Closest;
+			FVector Closest;
+			const float Distance = Mesh->GetClosestPointOnCollision(Center, Closest);
+			if (Distance >= 0.f && FMath::Square(static_cast<double>(Distance)) <= BestPlankDistance)
+			{
+				BestPlankDistance = FMath::Square(static_cast<double>(Distance));
+				Material = Candidate;
+				PlankPoint = Closest;
+			}
 		}
 	}
 
@@ -634,9 +653,14 @@ void USOBondGunComponent::EvaluateJoins(const FVector* SprayPoint)
 				{
 					++PlankCount;
 				}
-				else if (DepositOwner && !DepositOwner->IsA<ASOMaterial>() && !DepositOwner->IsA<APawn>())
+				else if (DepositOwner && !DepositOwner->IsA<APawn>())
 				{
-					++SurfaceCounts.FindOrAdd(Deposit.AttachedTo.Get());
+					// 벽·바닥, 또는 이미 고정된 다른 판자(받침)에 묻은 폼은 "표면 쪽"으로 센다
+					const ASOMaterial* OtherPlank = Cast<ASOMaterial>(DepositOwner);
+					if (!OtherPlank || OtherPlank->IsFixedAnchor())
+					{
+						++SurfaceCounts.FindOrAdd(Deposit.AttachedTo.Get());
+					}
 				}
 			}
 		}

@@ -34,6 +34,7 @@ void USOMaterialInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 	DOREPLIFETIME_CONDITION(ThisClass, bSupportReachWarning, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(ThisClass, DismantleProgress, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(ThisClass, bDismantleWillBreak, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, DismantleCollapseCount, COND_OwnerOnly);
 }
 
 void USOMaterialInteractionComponent::RequestGrab()
@@ -744,7 +745,9 @@ void USOMaterialInteractionComponent::Server_BeginDismantle_Implementation(ASOMa
 		return;
 	}
 
-	if (Material->HasRider())
+	// 해체하는 판자뿐 아니라, 같이 떨어질 판자 위에 사람이 있어도 막는다
+	int32 CollapseCount = 0;
+	if (HasRiderOnDismantle(Material, CollapseCount))
 	{
 		Client_JoinRejected(EJoinRejectReason::HasRider);
 		return;
@@ -752,6 +755,7 @@ void USOMaterialInteractionComponent::Server_BeginDismantle_Implementation(ASOMa
 
 	DismantleMaterial = Material;
 	bDismantleWillBreak = Material->WillBreakOnDismantle();
+	DismantleCollapseCount = static_cast<uint8>(FMath::Clamp(CollapseCount, 0, 255));
 	DismantleProgress.HoldTime = DismantleHoldTime;
 	// 클라이언트 게이지가 GetServerWorldTimeSeconds 기준으로 계산하므로 같은 시계를 쓴다
 	const AGameStateBase* GameState = GetWorld()->GetGameState();
@@ -777,17 +781,43 @@ void USOMaterialInteractionComponent::CheckDismantle()
 		return;
 	}
 
-	if (Material->HasRider())
+	// 진행 중에도 구조가 바뀔 수 있으므로 (다른 판자가 붙거나 누가 올라섬) 다시 계산한다
+	int32 CollapseCount = 0;
+	if (HasRiderOnDismantle(Material, CollapseCount))
 	{
 		ClearDismantle();
 		Client_JoinRejected(EJoinRejectReason::HasRider);
+		return;
 	}
+	DismantleCollapseCount = static_cast<uint8>(FMath::Clamp(CollapseCount, 0, 255));
+}
+
+bool USOMaterialInteractionComponent::HasRiderOnDismantle(const ASOMaterial* Material, int32& OutCollapseCount) const
+{
+	OutCollapseCount = 0;
+	if (!IsValid(Material))
+	{
+		return false;
+	}
+
+	if (Material->HasRider())
+	{
+		return true;
+	}
+
+	const TArray<ASOMaterial*> Collapse = ASOMaterial::ComputeCollapse(GetWorld(), Material);
+	OutCollapseCount = Collapse.Num();
+	return Collapse.ContainsByPredicate([](const ASOMaterial* Plank)
+	{
+		return Plank->HasRider();
+	});
 }
 
 void USOMaterialInteractionComponent::CompleteDismantle()
 {
 	ASOMaterial* Material = DismantleMaterial.Get();
-	const bool bValid = IsDismantleStillValid(Material) && !Material->HasRider();
+	int32 CollapseCount = 0;
+	const bool bValid = IsDismantleStillValid(Material) && !HasRiderOnDismantle(Material, CollapseCount);
 	ClearDismantle();
 
 	if (bValid)
@@ -811,6 +841,7 @@ void USOMaterialInteractionComponent::ClearDismantle()
 	DismantleMaterial.Reset();
 	DismantleProgress = FSOJoinProgress();
 	bDismantleWillBreak = false;
+	DismantleCollapseCount = 0;
 }
 #pragma endregion
 

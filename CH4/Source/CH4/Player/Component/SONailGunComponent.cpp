@@ -262,12 +262,8 @@ ESONailShotResult USONailGunComponent::FireOnce(const FVector& Start, const FVec
 	{
 		return ESONailShotResult::NoPlank;
 	}
-	if (!Material->CanAcceptJoint())
-	{
-		return ESONailShotResult::PlankFixed;
-	}
 
-	// 2) 못이 판자를 뚫고 NailLength 안에서 벽·바닥에 박히는지 (판자와 들고 있는 사람은 무시)
+	// 2) 못이 맞은 판자를 뚫고 NailLength 안에서 무엇에 박히는지 (맞은 판자와 그 판자를 든 사람은 무시)
 	FCollisionQueryParams ThroughParams(SCENE_QUERY_STAT(NailGunThrough), false, GetOwner());
 	ThroughParams.AddIgnoredActor(Material);
 	if (ACharacter* Holder = Material->GetLeader())
@@ -277,22 +273,51 @@ ESONailShotResult USONailGunComponent::FireOnce(const FVector& Start, const FVec
 
 	FHitResult SurfaceHit;
 	const FVector NailEnd = PlankHit.ImpactPoint + Direction * NailLength;
-	if (!World->LineTraceSingleByChannel(SurfaceHit, PlankHit.ImpactPoint, NailEnd, ECC_Visibility, ThroughParams))
+	const bool bHitBehind = World->LineTraceSingleByChannel(SurfaceHit, PlankHit.ImpactPoint, NailEnd, ECC_Visibility, ThroughParams);
+	if (bHitBehind)
 	{
-		return ESONailShotResult::NoSurface;
+		OutEnd = SurfaceHit.ImpactPoint;
 	}
-	OutEnd = SurfaceHit.ImpactPoint;
+	UPrimitiveComponent* Behind = bHitBehind ? SurfaceHit.GetComponent() : nullptr;
+	ASOMaterial* BehindPlank = bHitBehind ? Cast<ASOMaterial>(SurfaceHit.GetActor()) : nullptr;
 
-	UPrimitiveComponent* Surface = SurfaceHit.GetComponent();
-	if (!Material->CanJoinToSurface(Surface))
+	// 3) 무엇을 무엇에 고정할지
+	ASOMaterial* Target = nullptr;      // 고정될 판자 (접합 기록·못 머리가 남는 쪽)
+	UPrimitiveComponent* Anchor = nullptr;
+	FVector FaceNormal = FVector::UpVector; // 받침 표면에서 고정될 판자 쪽을 향하는 방향
+
+	if (Material->IsFixedAnchor() && BehindPlank && !BehindPlank->IsFixedAnchor() &&
+		BehindPlank->CanAcceptJoint() && BehindPlank->CanJoinToSurface(Material->GetMeshComponent()))
 	{
-		return ESONailShotResult::BadSurface;
+		// A) 앞의 고정된 판자를 관통해서, 뒤에 대고 있는 판자를 앞 판자에 고정
+		Target = BehindPlank;
+		Anchor = Material->GetMeshComponent();
+		FaceNormal = Direction;
+	}
+	else if (Material->CanAcceptJoint())
+	{
+		// B) 맞힌 판자를 뒤의 벽·바닥 또는 이미 고정된 판자에 고정
+		if (!bHitBehind)
+		{
+			return ESONailShotResult::NoSurface;
+		}
+		if (!Material->CanJoinToSurface(Behind))
+		{
+			return ESONailShotResult::BadSurface;
+		}
+		Target = Material;
+		Anchor = Behind;
+		FaceNormal = SurfaceHit.ImpactNormal;
+	}
+	else
+	{
+		return ESONailShotResult::PlankFixed;
 	}
 
-	// 3) 고정. 못은 내구도 없이 부서지지 않는다 (해체 기능으로만 떨어짐)
+	// 4) 고정. 못은 내구도 없이 부서지지 않는다 (해체로만 떨어짐)
 	const FName ItemID = LoadedItemID.IsNone() ? DefaultNailItemID : LoadedItemID;
-	const bool bCommitted = Material->TryCommitFoamJoint(
-		Surface, (PlankHit.ImpactPoint + SurfaceHit.ImpactPoint) * 0.5, SurfaceHit.ImpactNormal,
+	const bool bCommitted = Target->TryCommitFoamJoint(
+		Anchor, (PlankHit.ImpactPoint + SurfaceHit.ImpactPoint) * 0.5, FaceNormal,
 		ItemID, 1.f, true,
 		[]()
 		{
@@ -305,8 +330,8 @@ ESONailShotResult USONailGunComponent::FireOnce(const FVector& Start, const FVec
 		return ESONailShotResult::PlankFixed;
 	}
 
-	// 판자 표면(못이 들어간 자리)에 못 머리를 남긴다
-	Material->AddNailMark(PlankHit.ImpactPoint, PlankHit.ImpactNormal);
+	// 못이 들어간 자리에 못 머리를 남긴다. 고정된 판자(Target)의 접합에 속하므로 그 접합이 사라지면 같이 지워진다
+	Target->AddNailMark(PlankHit.ImpactPoint, PlankHit.ImpactNormal);
 	return ESONailShotResult::Nailed;
 }
 
