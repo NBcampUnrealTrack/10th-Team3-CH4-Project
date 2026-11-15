@@ -180,6 +180,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> CarryDistanceAction;
 
+	// 우클릭 + Q/E: 들고 있는 판자를 좌우로 돌림 (IA_CarryYaw, Axis1D. Q = -1 왼쪽, E = +1 오른쪽)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> CarryYawAction;
+
+	// 우클릭을 누르고 판자를 들고 있는 동안만 켜는 매핑 (IMC_CarryRotate). 이때 E는 상호작용 대신 회전으로 쓰인다
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<class UInputMappingContext> CarryRotateMappingContext;
+
+	// Q/E 좌우 회전 빠르기 (도/초)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input", meta = (ClampMin = "1.0"))
+	float CarryYawSpeed = 90.f;
+
 	// 휠 한 칸당 거리 변화(cm). 휠을 위로 굴리면 멀어진다 (음수로 두면 반대)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	float CarryDistanceStep = 15.f;
@@ -237,6 +249,11 @@ protected:
 
 	void HandleCarryDistanceInput(const FInputActionValue& InValue);
 
+	void HandleCarryYawInput(const FInputActionValue& InValue);
+
+	// 우클릭 회전 중 Q/E 매핑 켜기/끄기 (소유 클라이언트)
+	void SetCarryRotateMappingActive(bool bActive);
+
 	// 키 1~5. KeyIndex = EquipSlotActions 배열 번호 = ESOHandSlot 값
 	void HandleEquipSlotInput(int32 KeyIndex);
 
@@ -291,6 +308,9 @@ private:
 
 	// Alt(회전 키)를 누르고 있는지. HandleLookInput이 카메라 대신 판자 회전으로 보낸다.
 	bool bCarryRotateHeld = false;
+
+	// IMC_CarryRotate를 켜 두었는지
+	bool bCarryRotateMappingActive = false;
 #pragma endregion
 protected:
 	void HoldingObj();

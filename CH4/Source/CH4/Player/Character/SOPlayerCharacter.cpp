@@ -7,6 +7,9 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Player/Controller/SOPlayerController.h"
 #include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/CapsuleComponent.h"
 
 #include "SOInventory/SOInventoryComponent.h"
@@ -27,6 +30,20 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 
 	CameraComponent->bUsePawnControlRotation = true;
 	bUseControllerRotationYaw = true;
+
+	// 우클릭 + Q/E 판자 좌우 회전. 기본 매핑(IMC_PlayerController)은 건드리지 않고 회전 중에만 따로 켠다
+	static ConstructorHelpers::FObjectFinder<UInputAction> CarryYawFinder(
+		TEXT("/Game/Stick_On/Input/InputAction/IA_CarryYaw.IA_CarryYaw"));
+	if (CarryYawFinder.Succeeded())
+	{
+		CarryYawAction = CarryYawFinder.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UInputMappingContext> CarryRotateImcFinder(
+		TEXT("/Game/Stick_On/Input/IMC_CarryRotate.IMC_CarryRotate"));
+	if (CarryRotateImcFinder.Succeeded())
+	{
+		CarryRotateMappingContext = CarryRotateImcFinder.Object;
+	}
 
 	ParkourComp = CreateDefaultSubobject<USOParkourComponent>(TEXT("ParkourComponent"));
 	HoldingPipeComp = CreateDefaultSubobject<USOHoldingPipeComponent>(TEXT("HoldingPipeComponent"));
@@ -190,6 +207,10 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	if (CarryDistanceAction)
 	{
 		EIC->BindAction(CarryDistanceAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleCarryDistanceInput);
+	}
+	if (CarryYawAction)
+	{
+		EIC->BindAction(CarryYawAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleCarryYawInput);
 	}
 
 	if (DropAction)
@@ -610,8 +631,55 @@ void ASOPlayerCharacter::HandleSupportInput(const FInputActionValue& InValue)
 
 void ASOPlayerCharacter::HandleCarryRotateInput(const FInputActionValue& InValue)
 {
-	// Alt를 누르고 있는 동안만 true. 실제 회전은 HandleLookInput에서 처리한다.
+	// 우클릭을 누르고 있는 동안만 true. 위아래 기울기는 HandleLookInput, 좌우 회전은 Q/E(HandleCarryYawInput)
 	bCarryRotateHeld = InValue.Get<bool>();
+
+	// 판자를 들고 있을 때만 Q/E 매핑을 켠다 (켜져 있는 동안 E는 상호작용 대신 회전)
+	SetCarryRotateMappingActive(bCarryRotateHeld && MaterialInteractionComp && MaterialInteractionComp->GetCarriedMaterial());
+}
+
+void ASOPlayerCharacter::HandleCarryYawInput(const FInputActionValue& InValue)
+{
+	const float Axis = InValue.Get<float>();
+	const bool bCarrying = MaterialInteractionComp && MaterialInteractionComp->GetCarriedMaterial();
+	if (!bCarryRotateHeld || !bCarrying)
+	{
+		// 판자를 놓쳤으면 E를 다시 상호작용으로 돌려준다
+		SetCarryRotateMappingActive(false);
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+	const float DeltaSeconds = World ? World->GetDeltaSeconds() : 0.f;
+	MaterialInteractionComp->AddCarryYawInput(Axis * CarryYawSpeed * DeltaSeconds);
+}
+
+void ASOPlayerCharacter::SetCarryRotateMappingActive(bool bActive)
+{
+	if (bActive == bCarryRotateMappingActive || !CarryRotateMappingContext)
+	{
+		return;
+	}
+
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	UEnhancedInputLocalPlayerSubsystem* Subsystem =
+		LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (!Subsystem)
+	{
+		return;
+	}
+
+	// 기본 매핑(우선순위 0)보다 높게 두어 E를 회전이 가져간다
+	if (bActive)
+	{
+		Subsystem->AddMappingContext(CarryRotateMappingContext, 10);
+	}
+	else
+	{
+		Subsystem->RemoveMappingContext(CarryRotateMappingContext);
+	}
+	bCarryRotateMappingActive = bActive;
 }
 
 void ASOPlayerCharacter::HandleEquipSlotInput(int32 KeyIndex)

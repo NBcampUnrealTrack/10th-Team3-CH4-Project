@@ -1,5 +1,6 @@
 #include "SOMaterial.h"
 
+#include "Camera/CameraComponent.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -232,7 +233,13 @@ void ASOMaterial::RotateCarryTarget(const ACharacter& Requester, float YawDegree
 
 	if (IsPhysicsCarry())
 	{
-		// 물리 끌기: 좌우(Yaw)는 쓰지 않고 위아래 기울기(Pitch)만 조절한다.
+		// 단단히 쥐기: 좌우(Q/E)는 판자-카메라 yaw 차이를 바꿔서, 놓을 때까지 그 방향을 유지한다
+		if (bRigidCarry && bHasCarryYawOffset && !FMath::IsNearlyZero(Yaw))
+		{
+			CarryYawOffset = FRotator::NormalizeAxis(CarryYawOffset + static_cast<float>(Yaw));
+		}
+
+		// 물리 끌기: 위아래 기울기(Pitch)를 조절한다.
 		// 마우스를 위로 올리면 캐릭터 기준 "반대쪽 끝"이 올라간다.
 		// PitchDegrees는 Look 입력 Y값 그대로라 마우스 위 = 음수이므로 부호를 뒤집어 "올림량"으로 쓴다.
 		// (방향이 반대로 느껴지면 SOPlayerCharacter의 bInvertCarryPitch를 켠다)
@@ -433,6 +440,8 @@ void ASOMaterial::SetStateInternal(EMaterialState NewState, ACharacter* NewLeade
 	ElevationErrorIntegral = 0.f;
 	// 단단히 쥐기: 잡은 순간의 자세(롤)를 첫 Tick에서 다시 잰다
 	bHasRigidFrame = false;
+	LastRigidTarget = FVector::ZeroVector;
+	CarrySwayCurrent = 0.f;
 	if (bPhysicsCarryNext)
 	{
 		MeshComponent->WakeAllRigidBodies();
@@ -1878,13 +1887,31 @@ void ASOMaterial::TickRigidCarry(float DeltaSeconds, ACharacter& Leader, const U
 		bHasRigidFrame = true;
 	}
 
-	// 2) 목표 자세: 좌우는 카메라를 따라가고, 위아래는 우클릭으로 정한 기울기, 롤은 잡은 그대로
-	const FVector TargetLong = FRotator(HeldElevationDegrees, Aim.Yaw + CarryYawOffset, 0.0).Vector();
+	// 좌우로 움직이면 관성처럼 살짝 돌아간다 (오른쪽으로 가면 판자가 왼쪽으로 뒤처지듯)
+	const FVector AimRight = FVector::CrossProduct(FVector::UpVector, AimFlat);
+	const double LateralSpeed = FVector::DotProduct(Leader.GetVelocity(), AimRight);
+	const float SwayTarget = -CarrySwayYaw * static_cast<float>(FMath::Clamp(LateralSpeed / CarrySwaySpeedForMax, -1.0, 1.0));
+	CarrySwayCurrent = bHasRigidFrame && CarrySwayYaw > 0.f
+		? FMath::FInterpTo(CarrySwayCurrent, SwayTarget, DeltaSeconds, CarrySwayResponse) : 0.f;
+
+	// 2) 목표 자세: 좌우는 카메라를 따라가고(+흔들림), 위아래는 우클릭으로 정한 기울기, 롤은 잡은 그대로
+	const FVector TargetLong = FRotator(HeldElevationDegrees, Aim.Yaw + CarryYawOffset + CarrySwayCurrent, 0.0).Vector();
 	const FQuat TargetQuat = (MakeCarryFrame(TargetLong, -AimFlat) * RigidRollOffset).GetNormalized();
 
 	// 3) 목표 위치 (무게중심 기준). 무게중심을 직접 당겨서 한 점에 매달려 흔들리지 않는다
+	//    시점 기준이면 카메라에서 바라보는 방향으로 → 늘 화면 가운데, 돌면 플레이어를 축으로 돈다
 	const FVector CenterOfMass = MeshComponent->GetCenterOfMass();
-	const FVector HandTarget = GetCarryTargetLocation(Leader, Hand, CarryDistance);
+	FVector HandTarget;
+	if (bHoldAtViewCenter)
+	{
+		const UCameraComponent* Camera = Leader.FindComponentByClass<UCameraComponent>();
+		const FVector ViewOrigin = Camera ? Camera->GetComponentLocation() : Leader.GetPawnViewLocation();
+		HandTarget = ViewOrigin + Aim.Vector() * CarryDistance;
+	}
+	else
+	{
+		HandTarget = GetCarryTargetLocation(Leader, Hand, CarryDistance);
+	}
 	FVector DesiredCenter;
 	if (bHoldAtCenter)
 	{
@@ -1902,10 +1929,19 @@ void ASOMaterial::TickRigidCarry(float DeltaSeconds, ACharacter& Leader, const U
 		DesiredCenter = HandTarget + TargetQuat.RotateVector(Current.UnrotateVector(CenterOfMass - GrabWorld));
 	}
 
+	// 목표가 움직이는 속도 (플레이어가 걷거나 돌 때 판자가 뒤처지지 않게 미리 따라간다)
+	const bool bHasHistory = bHasRigidFrame && DeltaSeconds > KINDA_SMALL_NUMBER && LastRigidTarget != FVector::ZeroVector;
+	const FVector TargetVelocity = bHasHistory
+		? ((DesiredCenter - LastRigidTarget) / DeltaSeconds).GetClampedToMaxSize(1500.0) : Leader.GetVelocity();
+	const double AimYawRate = bHasHistory
+		? FMath::Clamp(FMath::DegreesToRadians(FMath::FindDeltaAngleDegrees(LastRigidAimYaw, Aim.Yaw)) / DeltaSeconds, -12.0, 12.0) : 0.0;
+	LastRigidTarget = DesiredCenter;
+	LastRigidAimYaw = Aim.Yaw;
+
 	const FVector Error = DesiredCenter - CenterOfMass;
 	const FVector Velocity = MeshComponent->GetPhysicsLinearVelocity();
 	const float Damping = 2.f * DragDampingRatio * FMath::Sqrt(DragStiffness);
-	FVector Acceleration = (Error * DragStiffness + (Leader.GetVelocity() - Velocity) * Damping)
+	FVector Acceleration = (Error * DragStiffness + (TargetVelocity - Velocity) * Damping)
 		.GetClampedToMaxSize(MaxDragAcceleration);
 	// 무게중심에 중력만큼 위로 힘을 줘서 처지지 않게 한다 (손으로 받치고 있는 느낌)
 	Acceleration.Z -= World ? World->GetGravityZ() : -980.f;
@@ -1922,7 +1958,8 @@ void ASOMaterial::TickRigidCarry(float DeltaSeconds, ACharacter& Leader, const U
 	Delta.ToAxisAndAngle(Axis, Angle);
 	const FVector AngularVelocity = MeshComponent->GetPhysicsAngularVelocityInRadians();
 	const FVector AngularAcceleration =
-		(Axis * (Angle * RigidRotStiffness) - AngularVelocity * (2.0 * RigidRotDampingRatio * FMath::Sqrt(RigidRotStiffness)))
+		(Axis * (Angle * RigidRotStiffness) +
+			(FVector(0.0, 0.0, AimYawRate) - AngularVelocity) * (2.0 * RigidRotDampingRatio * FMath::Sqrt(RigidRotStiffness)))
 		.GetClampedToMaxSize(MaxRigidAngularAcceleration);
 	MeshComponent->AddTorqueInRadians(AngularAcceleration, NAME_None, true);
 

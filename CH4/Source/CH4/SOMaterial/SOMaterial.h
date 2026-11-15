@@ -499,6 +499,22 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry"))
 	bool bLevelOnGrab = true;
 
+	// 판자를 손 대신 시점(카메라) 앞에 둔다. 판자가 늘 화면 가운데에 있고, 좌우로 돌면 플레이어를 축으로 돈다
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry"))
+	bool bHoldAtViewCenter = true;
+
+	// 좌우로 움직일 때 판자가 관성으로 살짝 돌아가는 최대 각도(도). 0이면 끔
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.0", ClampMax = "45.0"))
+	float CarrySwayYaw = 8.f;
+
+	// 위 각도에 이르는 좌우 속도(cm/s)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "1.0"))
+	float CarrySwaySpeedForMax = 450.f;
+
+	// 흔들림이 따라가는 빠르기 (클수록 즉각적)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.1"))
+	float CarrySwayResponse = 6.f;
+
 	// 목표 자세로 돌리는 세기 (각도 오차 1rad당 각가속도 rad/s²)
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.0"))
 	float RigidRotStiffness = 120.f;
@@ -518,6 +534,11 @@ private:
 	bool bHasRigidFrame = false;
 	float RigidAxisSign = 1.f;
 	FQuat RigidRollOffset = FQuat::Identity;
+
+	// 지난 Tick의 목표 위치·시점 yaw (목표가 움직이는 속도를 미리 반영해 플레이어가 돌 때 뒤처지지 않게), 지금 흔들림 각도
+	FVector LastRigidTarget = FVector::ZeroVector;
+	float LastRigidAimYaw = 0.f;
+	float CarrySwayCurrent = 0.f;
 
 	bool IsPhysicsCarry() const;
 	// 판자 긴 축의 수평 방향(yaw, 도). 판자가 거의 수직이면 false

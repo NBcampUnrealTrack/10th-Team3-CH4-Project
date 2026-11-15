@@ -104,6 +104,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
 	bool HandleCarryLookInput(float MouseX, float MouseY, bool bRotateKeyDown);
 
+	// (소유 클라이언트) 들고 있는 판자를 좌우로 돌린다(도). 모아서 30Hz로 서버에 보낸다
+	void AddCarryYawInput(float YawDegrees);
+
 	// 마우스 휠: 들고 있는 판자를 손 앞에서 DeltaCm만큼 멀리(+)/가까이(-). 들고 있지 않으면 무시
 	UFUNCTION(BlueprintCallable, Category = "Material|Carry")
 	void RequestAdjustCarryDistance(float DeltaCm);

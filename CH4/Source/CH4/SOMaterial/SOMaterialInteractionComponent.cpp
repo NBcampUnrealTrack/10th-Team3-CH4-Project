@@ -181,6 +181,33 @@ bool USOMaterialInteractionComponent::HandleCarryLookInput(
 	return true;
 }
 
+void USOMaterialInteractionComponent::AddCarryYawInput(float YawDegrees)
+{
+	ACharacter* Me = GetOwnerCharacter();
+	ASOMaterial* Material = CarriedMaterial.Get();
+	if (!Me || !Me->IsLocallyControlled() || !IsValid(Material) ||
+		Material->GetState() != EMaterialState::Carried || !FMath::IsFinite(YawDegrees) || FMath::IsNearlyZero(YawDegrees))
+	{
+		return;
+	}
+
+	if (PendingCarryLookMaterial.Get() != Material)
+	{
+		PendingCarryLook = FVector2D::ZeroVector;
+		PendingCarryLookMaterial = Material;
+	}
+	PendingCarryLook.X += YawDegrees;
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (!Timers.IsTimerActive(CarryLookTimer))
+	{
+		Timers.SetTimer(
+			CarryLookTimer, this,
+			&USOMaterialInteractionComponent::FlushCarryLookInput,
+			1.f / 30.f, false);
+	}
+}
+
 void USOMaterialInteractionComponent::FlushCarryLookInput()
 {
 	ASOMaterial* Material = PendingCarryLookMaterial.Get();
