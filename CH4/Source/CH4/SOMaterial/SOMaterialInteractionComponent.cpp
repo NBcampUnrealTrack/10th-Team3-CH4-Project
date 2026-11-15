@@ -745,17 +745,10 @@ void USOMaterialInteractionComponent::Server_BeginDismantle_Implementation(ASOMa
 		return;
 	}
 
-	// 해체하는 판자뿐 아니라, 같이 떨어질 판자 위에 사람이 있어도 막는다
-	int32 CollapseCount = 0;
-	if (HasRiderOnDismantle(Material, CollapseCount))
-	{
-		Client_JoinRejected(EJoinRejectReason::HasRider);
-		return;
-	}
-
+	// 판자 위에 사람이 있어도 해체할 수 있다 (같이 떨어진다). 같이 떨어질 판자 수만 HUD에 알려 준다
 	DismantleMaterial = Material;
 	bDismantleWillBreak = Material->WillBreakOnDismantle();
-	DismantleCollapseCount = static_cast<uint8>(FMath::Clamp(CollapseCount, 0, 255));
+	DismantleCollapseCount = ComputeDismantleCollapseCount(Material);
 	DismantleProgress.HoldTime = DismantleHoldTime;
 	// 클라이언트 게이지가 GetServerWorldTimeSeconds 기준으로 계산하므로 같은 시계를 쓴다
 	const AGameStateBase* GameState = GetWorld()->GetGameState();
@@ -781,43 +774,24 @@ void USOMaterialInteractionComponent::CheckDismantle()
 		return;
 	}
 
-	// 진행 중에도 구조가 바뀔 수 있으므로 (다른 판자가 붙거나 누가 올라섬) 다시 계산한다
-	int32 CollapseCount = 0;
-	if (HasRiderOnDismantle(Material, CollapseCount))
-	{
-		ClearDismantle();
-		Client_JoinRejected(EJoinRejectReason::HasRider);
-		return;
-	}
-	DismantleCollapseCount = static_cast<uint8>(FMath::Clamp(CollapseCount, 0, 255));
+	// 진행 중에도 구조가 바뀔 수 있으므로 (다른 판자가 붙는 등) 같이 떨어질 판자 수를 다시 계산한다
+	DismantleCollapseCount = ComputeDismantleCollapseCount(Material);
 }
 
-bool USOMaterialInteractionComponent::HasRiderOnDismantle(const ASOMaterial* Material, int32& OutCollapseCount) const
+uint8 USOMaterialInteractionComponent::ComputeDismantleCollapseCount(const ASOMaterial* Material) const
 {
-	OutCollapseCount = 0;
 	if (!IsValid(Material))
 	{
-		return false;
+		return 0;
 	}
-
-	if (Material->HasRider())
-	{
-		return true;
-	}
-
-	const TArray<ASOMaterial*> Collapse = ASOMaterial::ComputeCollapse(GetWorld(), Material);
-	OutCollapseCount = Collapse.Num();
-	return Collapse.ContainsByPredicate([](const ASOMaterial* Plank)
-	{
-		return Plank->HasRider();
-	});
+	const int32 Count = ASOMaterial::ComputeCollapse(GetWorld(), Material).Num();
+	return static_cast<uint8>(FMath::Clamp(Count, 0, 255));
 }
 
 void USOMaterialInteractionComponent::CompleteDismantle()
 {
 	ASOMaterial* Material = DismantleMaterial.Get();
-	int32 CollapseCount = 0;
-	const bool bValid = IsDismantleStillValid(Material) && !HasRiderOnDismantle(Material, CollapseCount);
+	const bool bValid = IsDismantleStillValid(Material);
 	ClearDismantle();
 
 	if (bValid)

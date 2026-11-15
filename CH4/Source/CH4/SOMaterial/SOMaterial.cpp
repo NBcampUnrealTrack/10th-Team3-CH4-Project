@@ -431,6 +431,8 @@ void ASOMaterial::SetStateInternal(EMaterialState NewState, ACharacter* NewLeade
 	// Alt 기울기 유지도 새로 잡을 때마다 초기화 (기울이기 전에는 반대쪽 끝이 자연스럽게 끌린다)
 	bHasHeldElevation = false;
 	ElevationErrorIntegral = 0.f;
+	// 단단히 쥐기: 잡은 순간의 자세(롤)를 첫 Tick에서 다시 잰다
+	bHasRigidFrame = false;
 	if (bPhysicsCarryNext)
 	{
 		MeshComponent->WakeAllRigidBodies();
@@ -1815,6 +1817,142 @@ void ASOMaterial::Tick(float DeltaSeconds)
 }
 
 #pragma region PhysicsDrag
+FVector ASOMaterial::GetLongLocalAxis() const
+{
+	// 스케일까지 반영한 가장 긴 로컬 축 = 판자 길이 방향 (GetCarryAwayAxis와 같은 기준)
+	const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+	const FVector Extent = Mesh ? Mesh->GetBounds().BoxExtent * GetActorScale3D().GetAbs() : FVector::OneVector;
+	if (Extent.Y > Extent.X && Extent.Y >= Extent.Z)
+	{
+		return FVector::YAxisVector;
+	}
+	if (Extent.Z > Extent.X && Extent.Z > Extent.Y)
+	{
+		return FVector::ZAxisVector;
+	}
+	return FVector::XAxisVector;
+}
+
+namespace
+{
+	// 판자 긴 축(X)과 월드 위쪽으로 만든 기준 자세. 긴 축이 거의 수직이면 Fallback을 위쪽 대신 쓴다
+	FQuat MakeCarryFrame(const FVector& LongAxis, const FVector& Fallback)
+	{
+		const FVector UpHint = FMath::Abs(LongAxis.Z) > 0.95 ? Fallback : FVector::UpVector;
+		return FRotationMatrix::MakeFromXZ(LongAxis, UpHint).ToQuat();
+	}
+}
+
+void ASOMaterial::TickRigidCarry(float DeltaSeconds, ACharacter& Leader, const USceneComponent& Hand)
+{
+	UWorld* World = GetWorld();
+	const FRotator Aim = Leader.GetBaseAimRotation();
+	const FVector AimFlat = FRotator(0.0, Aim.Yaw, 0.0).Vector();
+	const FQuat Current = GetActorQuat();
+	const FVector LocalAxis = GetLongLocalAxis();
+
+	// 1) 잡은 순간: 긴 축 방향(앞쪽)·카메라 대비 좌우 각도·롤(눕힘/세움)을 기억한다
+	if (!bHasRigidFrame)
+	{
+		FVector Long = Current.RotateVector(LocalAxis);
+		FVector LongFlat(Long.X, Long.Y, 0.0);
+		RigidAxisSign = FVector::DotProduct(LongFlat, AimFlat) < 0.0 ? -1.f : 1.f;
+		Long *= RigidAxisSign;
+		LongFlat *= RigidAxisSign;
+
+		// 거의 서 있는 판자는 수평 방향이 없으므로 카메라 정면으로 눕힌다
+		CarryYawOffset = LongFlat.SizeSquared() > FMath::Square(0.2)
+			? FMath::FindDeltaAngleDegrees(Aim.Yaw, LongFlat.Rotation().Yaw) : 0.f;
+		bHasCarryYawOffset = true;
+
+		// 긴 축 기준 자세 대비 실제 자세 = 롤(판자를 눕혔는지 세웠는지). 놓을 때까지 유지한다
+		RigidRollOffset = MakeCarryFrame(Long, -AimFlat).Inverse() * Current;
+
+		if (!bHasHeldElevation)
+		{
+			// 기본은 수평으로 든다. 끄면 잡은 순간의 기울기를 유지
+			HeldElevationDegrees = bLevelOnGrab ? 0.f
+				: FMath::Clamp(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Long.Z, -1.0, 1.0))), -MaxHoldElevation, MaxHoldElevation);
+			bHasHeldElevation = true;
+		}
+		bHasRigidFrame = true;
+	}
+
+	// 2) 목표 자세: 좌우는 카메라를 따라가고, 위아래는 우클릭으로 정한 기울기, 롤은 잡은 그대로
+	const FVector TargetLong = FRotator(HeldElevationDegrees, Aim.Yaw + CarryYawOffset, 0.0).Vector();
+	const FQuat TargetQuat = (MakeCarryFrame(TargetLong, -AimFlat) * RigidRollOffset).GetNormalized();
+
+	// 3) 목표 위치 (무게중심 기준). 무게중심을 직접 당겨서 한 점에 매달려 흔들리지 않는다
+	const FVector CenterOfMass = MeshComponent->GetCenterOfMass();
+	const FVector HandTarget = GetCarryTargetLocation(Leader, Hand, CarryDistance);
+	FVector DesiredCenter;
+	if (bHoldAtCenter)
+	{
+		// 판자 가운데를 손 앞에 둔다. 판자가 앞으로 뻗어 있으면 가까운 끝이 손 앞 거리에 오도록 그만큼 더 민다
+		const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+		const FVector Extent = Mesh ? Mesh->GetBounds().BoxExtent * GetActorScale3D().GetAbs() : FVector::ZeroVector;
+		const double HalfLength = FMath::Max3(Extent.X, Extent.Y, Extent.Z);
+		const FVector AimDir = Aim.Vector();
+		DesiredCenter = HandTarget + AimDir * (HalfLength * FMath::Abs(FVector::DotProduct(TargetLong, AimDir)));
+	}
+	else
+	{
+		// 잡은 지점을 손 앞에 두고, 판자는 그 지점에서 목표 자세로 단단히 뻗는다
+		const FVector GrabWorld = GetActorTransform().TransformPosition(RepState.GrabLocalPoint);
+		DesiredCenter = HandTarget + TargetQuat.RotateVector(Current.UnrotateVector(CenterOfMass - GrabWorld));
+	}
+
+	const FVector Error = DesiredCenter - CenterOfMass;
+	const FVector Velocity = MeshComponent->GetPhysicsLinearVelocity();
+	const float Damping = 2.f * DragDampingRatio * FMath::Sqrt(DragStiffness);
+	FVector Acceleration = (Error * DragStiffness + (Leader.GetVelocity() - Velocity) * Damping)
+		.GetClampedToMaxSize(MaxDragAcceleration);
+	// 무게중심에 중력만큼 위로 힘을 줘서 처지지 않게 한다 (손으로 받치고 있는 느낌)
+	Acceleration.Z -= World ? World->GetGravityZ() : -980.f;
+	MeshComponent->AddForce(Acceleration * MeshComponent->GetMass());
+
+	// 4) 회전: 목표 자세와의 차이만큼 세 축 모두 각가속도로 돌린다 (PD)
+	FQuat Delta = TargetQuat * Current.Inverse();
+	if (Delta.W < 0.0)
+	{
+		Delta = Delta * -1.0;
+	}
+	FVector Axis;
+	double Angle = 0.0;
+	Delta.ToAxisAndAngle(Axis, Angle);
+	const FVector AngularVelocity = MeshComponent->GetPhysicsAngularVelocityInRadians();
+	const FVector AngularAcceleration =
+		(Axis * (Angle * RigidRotStiffness) - AngularVelocity * (2.0 * RigidRotDampingRatio * FMath::Sqrt(RigidRotStiffness)))
+		.GetClampedToMaxSize(MaxRigidAngularAcceleration);
+	MeshComponent->AddTorqueInRadians(AngularAcceleration, NAME_None, true);
+
+	if (!MeshComponent->IsAnyRigidBodyAwake())
+	{
+		MeshComponent->WakeAllRigidBodies();
+	}
+
+	// 5) 어딘가에 걸려 손에서 너무 멀어진 채로 버티면 놓친다 (예전 방식과 같은 기준)
+	if (Error.SizeSquared() > FMath::Square(static_cast<double>(DragBreakDistance)))
+	{
+		DragOverstretchTime += DeltaSeconds;
+		if (DragOverstretchTime >= DragBreakTime)
+		{
+			if (USOMaterialInteractionComponent* Interaction = Leader.FindComponentByClass<USOMaterialInteractionComponent>())
+			{
+				Interaction->ForceRelease();
+			}
+			else
+			{
+				ReleaseFromPhysicsCarry();
+			}
+		}
+	}
+	else
+	{
+		DragOverstretchTime = 0.f;
+	}
+}
+
 bool ASOMaterial::IsPhysicsCarry() const
 {
 	return bUsePhysicsDrag && GetState() == EMaterialState::Carried;
@@ -1943,6 +2081,13 @@ void ASOMaterial::TickPhysicsDrag(float DeltaSeconds)
 
 	if (!Hand || !MeshComponent->IsSimulatingPhysics())
 	{
+		return;
+	}
+
+	// 단단히 쥐기 (기본): 판자 전체 자세를 잡는다. 아래는 예전 "잡은 한 점에 매달기" 방식
+	if (bRigidCarry)
+	{
+		TickRigidCarry(DeltaSeconds, *Leader, *Hand);
 		return;
 	}
 

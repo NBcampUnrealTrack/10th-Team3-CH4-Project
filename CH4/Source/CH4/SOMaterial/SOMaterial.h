@@ -201,8 +201,8 @@ public:
 	// 고정된(Cantilever/Joined) 판자인지. 클라이언트도 복제된 상태로 판단할 수 있다
 	bool IsDismantleTarget() const;
 
-	// 지금 해체할 수 있는지 (서버): 고정된 판자이고 위에 사람이 없을 때
-	bool CanDismantle() const { return IsDismantleTarget() && !HasRider(); }
+	// 지금 해체할 수 있는지: 고정된 판자면 된다 (위에 사람이 있어도 해체되고, 그 사람은 같이 떨어진다)
+	bool CanDismantle() const { return IsDismantleTarget(); }
 
 	// (서버) 접합을 모두 풀고 판자를 긴 축 방향으로 ShortenRatio만큼 줄여 Free로 떨어뜨린다.
 	// 이미 MaxShortenCount번 해체한 판자면 파손(제거)한다
@@ -484,6 +484,40 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float YawFollowDampingRatio = 1.f;
+
+	// ── 단단히 쥐기 (기본) ──
+	// 판자 전체 자세를 잡는다: 무게중심을 손 앞으로 당기고(중력 상쇄), 세 축 회전을 목표 자세로 맞춘다.
+	// 끄면 예전 방식(잡은 한 점만 당겨 판자가 매달려 흔들림)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag")
+	bool bRigidCarry = true;
+
+	// 판자 가운데를 손 앞에 둔다 (가까운 끝이 손 앞 거리에 오게). 끄면 잡은 지점을 손 앞에 둔다
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry"))
+	bool bHoldAtCenter = true;
+
+	// 집을 때 수평으로 든다. 끄면 집은 순간의 기울기를 유지
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry"))
+	bool bLevelOnGrab = true;
+
+	// 목표 자세로 돌리는 세기 (각도 오차 1rad당 각가속도 rad/s²)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.0"))
+	float RigidRotStiffness = 120.f;
+
+	// 1이면 출렁임 없이 수렴, 크면 더 묵직하게
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.0"))
+	float RigidRotDampingRatio = 1.1f;
+
+	// 회전 각가속도 상한 (rad/s²). 벽에 걸렸을 때 판자가 튀지 않게
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "1.0"))
+	float MaxRigidAngularAcceleration = 60.f;
+
+	void TickRigidCarry(float DeltaSeconds, ACharacter& Leader, const USceneComponent& Hand);
+	FVector GetLongLocalAxis() const;
+
+	// 잡은 순간 정한 값들 (서버)
+	bool bHasRigidFrame = false;
+	float RigidAxisSign = 1.f;
+	FQuat RigidRollOffset = FQuat::Identity;
 
 	bool IsPhysicsCarry() const;
 	// 판자 긴 축의 수평 방향(yaw, 도). 판자가 거의 수직이면 false

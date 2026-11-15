@@ -346,8 +346,8 @@ private:
 	UPROPERTY(Replicated)
 	uint8 DismantleCollapseCount = 0;
 
-	// 서버: 해체하는 판자나 같이 떨어질 판자 위에 사람이 있는지. OutCollapseCount = 같이 떨어질 판자 수
-	bool HasRiderOnDismantle(const ASOMaterial* Material, int32& OutCollapseCount) const;
+	// 서버: 이 판자를 해체하면 같이 떨어질 판자 수 (판자 위 사람은 막지 않고 같이 떨어진다)
+	uint8 ComputeDismantleCollapseCount(const ASOMaterial* Material) const;
 
 	TWeakObjectPtr<ASOMaterial> DismantleMaterial;
 	FTimerHandle DismantleCompleteTimer;
