@@ -18,6 +18,14 @@
 #include "SOBackpackPanelWidget.h"
 #include "GameFramework/PlayerState.h"
 #include "Components/PanelWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
+#include "Components/ScaleBox.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Border.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
 
@@ -100,6 +108,391 @@ void USOHUDWidget::NativeConstruct()
 	{
 		FallbackItemIcon = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture"));
 	}
+
+	ActiveHint = EControlHint::None;
+	for (EControlHint Hint : { EControlHint::Carry, EControlHint::Rotate, EControlHint::Support })
+	{
+		if (UWidget* Group = GetHintGroup(Hint))
+		{
+			Group->SetVisibility(ESlateVisibility::Collapsed);
+			// 튀어나오는 효과의 기준점: 오른쪽 아래에 붙은 판자 힌트는 오른쪽 아래, 조준점 아래 힌트는 위쪽 가운데
+			Group->SetRenderTransformPivot(Hint == EControlHint::Carry ? FVector2D(1.f, 1.f) : FVector2D(0.5f, 0.f));
+			Group->SetRenderScale(FVector2D(1.f));
+		}
+	}
+}
+
+void USOHUDWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+
+	// 손그림 조작 힌트 그룹 (없으면 nullptr → 예전 안내 문구 사용).
+	// 위젯이 화면에 그려지기 전(여기)에 한 번만 ScaleBox로 감싸고 아이콘 크기를 맞춘다
+	CarryHints = GetWidgetFromName(TEXT("HB_CarryHints"));
+	RotateHints = GetWidgetFromName(TEXT("HB_RotateHints"));
+	SupportHints = GetWidgetFromName(TEXT("HB_SupportHints"));
+	for (EControlHint Hint : { EControlHint::Carry, EControlHint::Rotate, EControlHint::Support })
+	{
+		if (UWidget* Group = GetHintGroup(Hint))
+		{
+			NormalizeHintIcons(Group);
+			WrapInScaleBox(Group, HintScale);
+		}
+	}
+
+	SetupHandBar();
+	CreatePromptChip();
+
+	// 스태미나 바 (자동 숨김 대상)
+	for (const TCHAR* Name : { TEXT("PB_Stamina"), TEXT("PB_StaminaMax") })
+	{
+		if (UWidget* Bar = GetWidgetFromName(Name))
+		{
+			StaminaWidgets.Add(Bar);
+		}
+	}
+}
+
+void USOHUDWidget::SetupHandBar()
+{
+	UWidget* Hand1 = GetWidgetFromName(TEXT("HandSlot_1"));
+	UWidget* Base0 = GetWidgetFromName(TEXT("BaseSlot_0"));
+	UWidget* Base1 = GetWidgetFromName(TEXT("BaseSlot_1"));
+
+	// 같은 HorizontalBox 안에서 BaseSlot(4·5번)이 HandSlot(1~3번)보다 앞에 있으면 맨 뒤로 보낸다
+	UHorizontalBox* Bar = Hand1 ? Cast<UHorizontalBox>(Hand1->GetParent()) : nullptr;
+	if (Bar && Base0 && Base0->GetParent() == Bar && Bar->GetChildIndex(Base0) < Bar->GetChildIndex(Hand1))
+	{
+		for (UWidget* Base : { Base0, Base1 })
+		{
+			UHorizontalBoxSlot* OldSlot = Base ? Cast<UHorizontalBoxSlot>(Base->Slot) : nullptr;
+			if (!OldSlot)
+			{
+				continue;
+			}
+			const FMargin SlotPadding = OldSlot->GetPadding();
+			const FSlateChildSize Size = OldSlot->GetSize();
+			const EHorizontalAlignment HAlign = OldSlot->GetHorizontalAlignment();
+			const EVerticalAlignment VAlign = OldSlot->GetVerticalAlignment();
+
+			Bar->RemoveChild(Base);
+			if (UHorizontalBoxSlot* NewSlot = Bar->AddChildToHorizontalBox(Base))
+			{
+				NewSlot->SetPadding(SlotPadding);
+				NewSlot->SetSize(Size);
+				NewSlot->SetHorizontalAlignment(HAlign);
+				NewSlot->SetVerticalAlignment(VAlign);
+			}
+		}
+	}
+
+	HandBarSlots.Reset();
+	for (const TCHAR* Name : { TEXT("HandSlot_1"), TEXT("HandSlot_2"), TEXT("HandSlot_3"), TEXT("BaseSlot_0"), TEXT("BaseSlot_1") })
+	{
+		UWidget* BarSlot = GetWidgetFromName(Name);
+		HandBarSlots.Add(BarSlot);
+		if (BarSlot)
+		{
+			// 기울기·띄우기는 칸 아래 가운데를 기준으로. 처음엔 모두 흐리게(고른 칸은 Tick에서 밝아짐)
+			BarSlot->SetRenderTransformPivot(FVector2D(0.5f, 1.f));
+			BarSlot->SetRenderOpacity(HandSlotDimOpacity);
+		}
+	}
+	HandSlotBlend.Init(0.f, HandBarSlots.Num());
+
+	// 손 슬롯 바 전체를 선명하게 키우고, 스태미나 바와 같은 화면 가운데에 맞춘다
+	if (UWidget* Quickbar = GetWidgetFromName(TEXT("HB_Quickbar")))
+	{
+		UScaleBox* Box = WrapInScaleBox(Quickbar, HandBarScale);
+		QuickbarRoot = Box ? static_cast<UWidget*>(Box) : Quickbar;
+		if (UCanvasPanelSlot* BarSlot = Box ? Cast<UCanvasPanelSlot>(Box->Slot) : nullptr)
+		{
+			FAnchorData Layout = BarSlot->GetLayout();
+			Layout.Anchors.Minimum.X = 0.5f;
+			Layout.Anchors.Maximum.X = 0.5f;
+			Layout.Offsets.Left = 0.f;
+			Layout.Alignment.X = 0.5f;
+			BarSlot->SetLayout(Layout);
+			BarSlot->SetAutoSize(true);
+		}
+	}
+
+	BondAmmoBar = Cast<UProgressBar>(GetWidgetFromName(TEXT("PB_BondAmmo")));
+	NailAmmoBar = Cast<UProgressBar>(GetWidgetFromName(TEXT("PB_NailAmmo")));
+
+	// 4·5번 칸(아이템 슬롯 위젯) 키 배지
+	int32 Key = 4;
+	for (UWidget* Base : { Base0, Base1 })
+	{
+		if (const UUserWidget* SlotWidget = Cast<UUserWidget>(Base))
+		{
+			if (UTextBlock* KeyText = Cast<UTextBlock>(SlotWidget->GetWidgetFromName(TEXT("TXT_KeyBadge"))))
+			{
+				KeyText->SetText(FText::AsNumber(Key));
+			}
+			if (UWidget* Badge = SlotWidget->GetWidgetFromName(TEXT("KeyBadge")))
+			{
+				Badge->SetVisibility(ESlateVisibility::HitTestInvisible);
+			}
+		}
+		++Key;
+	}
+}
+
+void USOHUDWidget::UpdateAutoHide(float DeltaTime)
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	const float Step = FMath::Clamp(DeltaTime * AutoHideFadeSpeed, 0.f, 1.f);
+
+	// 손 슬롯: 손 바꾸기·탄창 변화가 있으면 다시 보인다. 배낭을 열어 둔 동안은 계속 보인다
+	const ASOPlayerCharacter* Character = Cast<ASOPlayerCharacter>(GetOwningPlayerPawn());
+	const int32 Selected = Character ? static_cast<int32>(Character->GetHandSlot()) : -1;
+	const int32 BondMag = BondGun.IsValid() ? BondGun->GetMagazine() : -1;
+	const int32 NailMag = NailGun.IsValid() ? NailGun->GetMagazine() : -1;
+	if (Selected != LastHandSelected || BondMag != LastBondMagazine || NailMag != LastNailMagazine)
+	{
+		LastHandSelected = Selected;
+		LastBondMagazine = BondMag;
+		LastNailMagazine = NailMag;
+		HandBarActiveTime = Now;
+	}
+	const ASOPlayerController* PC = Cast<ASOPlayerController>(GetOwningPlayer());
+	const bool bShowQuickbar = (PC && PC->IsBackpackPanelOpen()) || Now - HandBarActiveTime < HandBarShowTime;
+	QuickbarAlpha = FMath::Lerp(QuickbarAlpha, bShowQuickbar ? 1.f : 0.f, Step);
+	if (UWidget* Quickbar = QuickbarRoot.Get())
+	{
+		Quickbar->SetRenderOpacity(QuickbarAlpha);
+	}
+
+	// 스태미나: 가득 차 있고 한동안 변화가 없으면 숨긴다
+	const bool bStaminaFull = LastStaminaEffectiveMax > 0.f && LastStaminaCurrent >= LastStaminaEffectiveMax - 0.5f;
+	const bool bShowStamina = !bStaminaFull || Now - StaminaActiveTime < StaminaShowTime;
+	StaminaAlpha = FMath::Lerp(StaminaAlpha, bShowStamina ? 1.f : 0.f, Step);
+	for (const TWeakObjectPtr<UWidget>& Bar : StaminaWidgets)
+	{
+		if (UWidget* Widget = Bar.Get())
+		{
+			Widget->SetRenderOpacity(StaminaAlpha);
+		}
+	}
+}
+
+void USOHUDWidget::CreatePromptChip()
+{
+	UCanvasPanel* Root = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	if (!Root)
+	{
+		return; // 루트가 캔버스가 아니면 예전 안내 문구를 그대로 쓴다
+	}
+
+	const FLinearColor Paper(FColor(0xF3, 0xE9, 0xD2));
+	const FLinearColor Ink(FColor(0x3B, 0x2A, 0x1E));
+
+	// 크림 종이 + 갈색 마커 테두리 (모서리를 조금씩 다르게 해서 손그림 느낌)
+	FSlateBrush Brush;
+	Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
+	Brush.TintColor = FSlateColor(Paper);
+	Brush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(10.f, 13.f, 9.f, 12.f), FSlateColor(Ink), 2.5f);
+	Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+
+	PromptChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("PromptChip"));
+	PromptChip->SetBrush(Brush);
+	PromptChip->SetPadding(FMargin(14.f, 6.f, 14.f, 7.f));
+	PromptChip->SetVisibility(ESlateVisibility::Collapsed); // 기울이면 글자가 흐려져서 반듯하게 둔다
+
+	PromptChipText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("PromptChipText"));
+	FSlateFontInfo Font = PromptChipText->GetFont();
+	if (const UTextBlock* OldPrompt = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Prompt"))))
+	{
+		Font = OldPrompt->GetFont(); // 한글이 나오는 기존 글꼴을 그대로 쓴다
+	}
+	Font.Size = PromptChipFontSize;
+	Font.OutlineSettings = FFontOutlineSettings();
+	PromptChipText->SetFont(Font);
+	PromptChipText->SetColorAndOpacity(FSlateColor(Ink));
+	PromptChipText->SetShadowColorAndOpacity(FLinearColor::Transparent);
+	PromptChipText->SetJustification(ETextJustify::Center);
+	PromptChip->SetContent(PromptChipText);
+
+	if (UCanvasPanelSlot* ChipSlot = Root->AddChildToCanvas(PromptChip))
+	{
+		ChipSlot->SetAnchors(FAnchors(0.5f, 0.5f));
+		ChipSlot->SetAlignment(FVector2D(0.5f, 0.f));
+		ChipSlot->SetPosition(FVector2D(0.f, PromptChipOffsetY));
+		ChipSlot->SetAutoSize(true);
+		ChipSlot->SetZOrder(20);
+	}
+}
+
+void USOHUDWidget::UpdateHandBar(float DeltaTime)
+{
+	if (HandBarSlots.Num() == 0)
+	{
+		return;
+	}
+
+	// 지금 손에 든 칸 (ESOHandSlot 순서 = 키 1~5)
+	const ASOPlayerCharacter* Character = Cast<ASOPlayerCharacter>(GetOwningPlayerPawn());
+	const int32 Selected = Character ? static_cast<int32>(Character->GetHandSlot()) : 0;
+
+	const float Alpha = FMath::Clamp(DeltaTime * HandSlotAnimSpeed, 0.f, 1.f);
+	for (int32 Index = 0; Index < HandBarSlots.Num(); ++Index)
+	{
+		UWidget* BarSlot = HandBarSlots[Index].Get();
+		if (!BarSlot)
+		{
+			continue;
+		}
+		const float Target = Index == Selected ? 1.f : 0.f;
+		float& Blend = HandSlotBlend[Index];
+		if (Blend == Target)
+		{
+			continue;
+		}
+		Blend = FMath::Abs(Blend - Target) < 0.002f ? Target : FMath::Lerp(Blend, Target, Alpha);
+
+		FWidgetTransform Transform;
+		Transform.Translation = FVector2D(0.f, -HandSlotLift * Blend);
+		Transform.Angle = HandSlotTilt * Blend;
+		BarSlot->SetRenderTransform(Transform);
+		BarSlot->SetRenderOpacity(FMath::Lerp(HandSlotDimOpacity, 1.f, Blend));
+	}
+
+	// 본드건·네일건 탄창 잔량
+	if (UProgressBar* Bar = BondAmmoBar.Get())
+	{
+		const USOBondGunComponent* Gun = BondGun.Get();
+		const float Capacity = Gun ? static_cast<float>(Gun->GetMagazineCapacity()) : 0.f;
+		Bar->SetPercent(Capacity > 0.f ? FMath::Clamp(Gun->GetMagazine() / Capacity, 0.f, 1.f) : 0.f);
+	}
+	if (UProgressBar* Bar = NailAmmoBar.Get())
+	{
+		const USONailGunComponent* Nail = NailGun.Get();
+		const float Capacity = Nail ? static_cast<float>(Nail->GetMagazineCapacity()) : 0.f;
+		Bar->SetPercent(Capacity > 0.f ? FMath::Clamp(Nail->GetMagazine() / Capacity, 0.f, 1.f) : 0.f);
+	}
+}
+
+UScaleBox* USOHUDWidget::WrapInScaleBox(UWidget* Group, float Scale)
+{
+	UCanvasPanelSlot* OldSlot = Group ? Cast<UCanvasPanelSlot>(Group->Slot) : nullptr;
+	UCanvasPanel* Canvas = OldSlot ? Cast<UCanvasPanel>(OldSlot->Parent) : nullptr;
+	if (!Canvas || !WidgetTree)
+	{
+		return nullptr; // 캔버스 바로 아래가 아니면 그대로 둔다
+	}
+
+	// 원래 자리(앵커·위치·정렬·자동 크기·ZOrder)를 기억했다가 ScaleBox에 그대로 준다
+	const FAnchorData Layout = OldSlot->GetLayout();
+	const bool bAutoSize = OldSlot->GetAutoSize();
+	const int32 ZOrder = OldSlot->GetZOrder();
+
+	UScaleBox* Box = WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass(),
+		FName(*FString::Printf(TEXT("SB_%s"), *Group->GetName())));
+	Box->SetStretch(EStretch::UserSpecified);
+	Box->SetUserSpecifiedScale(Scale);
+	Box->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+
+	Canvas->RemoveChild(Group);
+	if (UCanvasPanelSlot* NewSlot = Canvas->AddChildToCanvas(Box))
+	{
+		NewSlot->SetLayout(Layout);
+		NewSlot->SetAutoSize(bAutoSize);
+		NewSlot->SetZOrder(ZOrder);
+	}
+	Box->AddChild(Group);
+	return Box;
+}
+
+void USOHUDWidget::NormalizeHintIcons(UWidget* Group)
+{
+	if (!WidgetTree || !Group)
+	{
+		return;
+	}
+	WidgetTree->ForWidgetAndChildren(Group, [this](UWidget* Widget)
+	{
+		UImage* Image = Cast<UImage>(Widget);
+		const UObject* Resource = Image ? Image->GetBrush().GetResourceObject() : nullptr;
+		if (!Resource)
+		{
+			return;
+		}
+		const bool bMouse = Resource->GetName().Contains(TEXT("Mouse_"));
+		Image->SetDesiredSizeOverride(bMouse ? HintMouseIconSize : HintActionIconSize);
+	});
+}
+
+UWidget* USOHUDWidget::GetHintGroup(EControlHint Hint) const
+{
+	switch (Hint)
+	{
+	case EControlHint::Carry: return CarryHints.Get();
+	case EControlHint::Rotate: return RotateHints.Get();
+	case EControlHint::Support: return SupportHints.Get();
+	default: return nullptr;
+	}
+}
+
+void USOHUDWidget::UpdateControlHints(float DeltaTime)
+{
+	const USOMaterialInteractionComponent* Interaction = MaterialInteraction.Get();
+	const ASOPlayerCharacter* Character = Cast<ASOPlayerCharacter>(GetOwningPlayerPawn());
+	const bool bCarrying = Interaction && Interaction->GetCarriedMaterial();
+
+	// 지금 보여 줄 그룹: 받치는 중 > 우클릭 회전 중 > 들고 있음
+	EControlHint Desired = EControlHint::None;
+	if (Interaction && Interaction->IsSupporting())
+	{
+		Desired = EControlHint::Support;
+	}
+	else if (bCarrying && Character && Character->IsCarryRotateHeld())
+	{
+		Desired = EControlHint::Rotate;
+	}
+	else if (bCarrying)
+	{
+		Desired = EControlHint::Carry;
+	}
+
+	// 위젯이 없는 그룹은 보여 주지 않는다 (그 경우 안내 문구가 대신한다)
+	if (!GetHintGroup(Desired))
+	{
+		Desired = EControlHint::None;
+	}
+
+	if (Desired != ActiveHint)
+	{
+		if (UWidget* Old = GetHintGroup(ActiveHint))
+		{
+			Old->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		if (UWidget* New = GetHintGroup(Desired))
+		{
+			New->SetVisibility(ESlateVisibility::HitTestInvisible);
+			New->SetRenderScale(FVector2D(HintPopStartScale));
+		}
+		ActiveHint = Desired;
+		HintPopElapsed = 0.f;
+	}
+
+	// "톡" 튀어나오기: 시작 크기 → 최대 크기(60% 지점) → 1
+	UWidget* Group = GetHintGroup(ActiveHint);
+	if (!Group || HintPopElapsed >= HintPopTime)
+	{
+		return;
+	}
+	HintPopElapsed = FMath::Min(HintPopElapsed + DeltaTime, HintPopTime);
+	const float T = HintPopElapsed / HintPopTime;
+	const float Scale = T < 0.6f
+		? FMath::Lerp(HintPopStartScale, HintPopPeakScale, FMath::Sin(T / 0.6f * HALF_PI))
+		: FMath::Lerp(HintPopPeakScale, 1.f, (T - 0.6f) / 0.4f);
+	Group->SetRenderScale(FVector2D(Scale));
 }
 
 void USOHUDWidget::BindPawn(APawn* Pawn)
@@ -161,6 +554,9 @@ void USOHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 
 	UpdateStamina();
 	UpdateHazards();
+	UpdateControlHints(InDeltaTime);
+	UpdateHandBar(InDeltaTime);
+	UpdateAutoHide(InDeltaTime);
 	UpdateJoinAndPrompt();
 	UpdateTeammateBackpack();
 }
@@ -209,6 +605,10 @@ void USOHUDWidget::UpdateStamina()
 
 	LastStaminaCurrent = Current;
 	LastStaminaEffectiveMax = EffectiveMax;
+	if (const UWorld* World = GetWorld())
+	{
+		StaminaActiveTime = World->GetTimeSeconds(); // 변하는 동안은 스태미나 바를 보인다
+	}
 	SetStamina(Current, EffectiveMax, BaseMax);
 }
 
@@ -300,7 +700,8 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 		}
 		else if (Interaction->GetCarriedMaterial())
 		{
-			Prompt = CarryPromptText;
+			// 손그림 조작 힌트가 보이면 문장 안내는 생략한다
+			Prompt = ActiveHint != EControlHint::None ? FText::GetEmpty() : CarryPromptText;
 		}
 		else if (Gun && Gun->IsEquipped())
 		{
@@ -317,9 +718,8 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 			{
 				Base = Gun->HasSprayTarget() ? BondSprayingPromptText : BondNoTargetPromptText;
 			}
-			// 탄창 잔량을 뒤에 붙인다 (예: "... · 본드 40/100")
-			Prompt = FText::Format(NSLOCTEXT("SOHUD", "BondMagazineFmt", "{0} · 본드 {1}/{2}"),
-				Base, FText::AsNumber(Gun->GetMagazine()), FText::AsNumber(Gun->GetMagazineCapacity()));
+			// 탄창 잔량은 손 슬롯 바(2번 칸 잔량 바)가 보여 준다
+			Prompt = Base;
 		}
 		else if (Nail && Nail->IsEquipped())
 		{
@@ -334,26 +734,24 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 				Base = ResultText;
 			}
 
-			Prompt = FText::Format(NSLOCTEXT("SOHUD", "NailMagazineFmt", "{0} · 못 {1}/{2}"),
-				Base, FText::AsNumber(Nail->GetMagazine()), FText::AsNumber(Nail->GetMagazineCapacity()));
+			Prompt = Base; // 잔량은 3번 칸 잔량 바
 		}
 		else if (const FSOItemData* HeldItem = GetHeldItemData())
 		{
 			// 손에 본드·못 아이템을 들었으면 충전 안내
 			if (Gun && HeldItem->bIsJointItem && HeldItem->bConsumeRemaining)
 			{
-				Prompt = FText::Format(NSLOCTEXT("SOHUD", "BondRefillFmt", "{0} · 본드건 {1}/{2}"),
-					BondRefillPromptText, FText::AsNumber(Gun->GetMagazine()), FText::AsNumber(Gun->GetMagazineCapacity()));
+				Prompt = BondRefillPromptText;
 			}
 			else if (Nail && USONailGunComponent::IsNailItem(HeldItem))
 			{
-				Prompt = FText::Format(NSLOCTEXT("SOHUD", "NailRefillFmt", "{0} · 네일건 {1}/{2}"),
-					NailRefillPromptText, FText::AsNumber(Nail->GetMagazine()), FText::AsNumber(Nail->GetMagazineCapacity()));
+				Prompt = NailRefillPromptText;
 			}
 		}
 		else if (Interaction->IsSupporting())
 		{
-			Prompt = Interaction->IsSupportReachWarningActive() ? SupportReachWarningPromptText : SupportPromptText;
+			Prompt = Interaction->IsSupportReachWarningActive() ? SupportReachWarningPromptText
+				: (ActiveHint != EControlHint::None ? FText::GetEmpty() : SupportPromptText);
 		}
 
 		// 아무 안내도 없을 때 고정된 판자를 조준하고 있으면 해체 안내 (남은 해체 횟수 또는 부서짐)
@@ -377,7 +775,18 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 
 	bHasPrompt = true;
 	LastPrompt = PromptString;
-	SetInteractionPrompt(Prompt);
+
+	// 종이 칩이 있으면 그걸 쓰고, 예전 알약(TXT_Prompt)은 비워서 숨긴다
+	if (PromptChip && PromptChipText)
+	{
+		PromptChipText->SetText(Prompt);
+		PromptChip->SetVisibility(Prompt.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		SetInteractionPrompt(FText::GetEmpty());
+	}
+	else
+	{
+		SetInteractionPrompt(Prompt);
+	}
 }
 
 void USOHUDWidget::BindMaterialInteraction(APawn* Pawn)
@@ -631,6 +1040,12 @@ void USOHUDWidget::RefreshInventory()
 
 void USOHUDWidget::RefreshSlot(USOInventoryComponent* Inventory, bool bBackpack, int32 SlotCount)
 {
+	// 인벤토리가 바뀌면 손 슬롯 바를 잠깐 보인다
+	if (const UWorld* World = GetWorld())
+	{
+		HandBarActiveTime = World->GetTimeSeconds();
+	}
+
 	for (int32 Index = 0; Index < SlotCount; ++Index)
 	{
 		// 슬롯 위젯이 SOItemSlotWidget이면 드래그로 옮길 수 있게 인벤토리·칸 번호를 알려 준다
@@ -706,6 +1121,8 @@ void USOHUDWidget::UpdateBackpackPanel(USOInventoryComponent* BackpackInv, bool 
 			return;
 		}
 		BackpackPanel->AddToViewport(BackpackPanelZOrder);
+		// 패널 크기 (ScaleBox로 레이아웃을 키워서 선명하게)
+		BackpackPanel->SetPanelScale(BackpackPanelScale);
 	}
 
 	BackpackPanel->SetInventory(BackpackInv, Title, OwnerName);

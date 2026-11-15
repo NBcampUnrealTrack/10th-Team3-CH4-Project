@@ -2,6 +2,9 @@
 
 #include "SOItemSlotWidget.h"
 #include "Animation/WidgetAnimation.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/UniformGridPanel.h"
 #include "Engine/Texture2D.h"
@@ -19,6 +22,32 @@ void USOBackpackPanelWidget::NativeOnInitialized()
 
 	// 닫힌 상태로 시작. 패널 바깥(어둡게 칠한 영역)은 클릭을 막지 않는다
 	SetVisibility(ESlateVisibility::Collapsed);
+
+	// 패널 전체를 ScaleBox로 감싼다. 렌더 변환으로 키우면 글자·아이콘이 흐려지지만,
+	// ScaleBox는 레이아웃 자체를 키워서 큰 해상도로 다시 그리므로 선명하다
+	if (WidgetTree && WidgetTree->RootWidget && !PanelScaleBox)
+	{
+		UWidget* OldRoot = WidgetTree->RootWidget;
+		PanelScaleBox = WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass(), TEXT("PanelScaleBox"));
+		PanelScaleBox->SetStretch(EStretch::UserSpecified);
+		PanelScaleBox->SetUserSpecifiedScale(PanelScale);
+		WidgetTree->RootWidget = PanelScaleBox;
+		if (UScaleBoxSlot* BoxSlot = Cast<UScaleBoxSlot>(PanelScaleBox->AddChild(OldRoot)))
+		{
+			// 화면을 꽉 채우던 원래 루트가 그대로 화면을 채우게 (크기는 화면 / 배율로 배치된 뒤 배율만큼 커짐)
+			BoxSlot->SetHorizontalAlignment(HAlign_Fill);
+			BoxSlot->SetVerticalAlignment(VAlign_Fill);
+		}
+	}
+}
+
+void USOBackpackPanelWidget::SetPanelScale(float InScale)
+{
+	PanelScale = FMath::Max(InScale, 0.1f);
+	if (PanelScaleBox)
+	{
+		PanelScaleBox->SetUserSpecifiedScale(PanelScale);
+	}
 }
 
 void USOBackpackPanelWidget::NativeDestruct()

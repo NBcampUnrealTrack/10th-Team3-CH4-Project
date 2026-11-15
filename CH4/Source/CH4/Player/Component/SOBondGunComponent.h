@@ -233,7 +233,7 @@ protected:
 
 	// 본드 자국 에셋이 생기기 전까지: 방울은 디버그 점, 분사 줄기는 디버그 선으로 그린다
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual")
-	bool bDrawDebugBond = true;
+	bool bDrawDebugBond = false;
 
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual", meta = (ClampMin = "1.0"))
 	float DebugDepositSize = 12.f;

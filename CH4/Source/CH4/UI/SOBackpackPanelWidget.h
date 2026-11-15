@@ -51,6 +51,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "SO|Backpack")
 	USOInventoryComponent* GetInventory() const { return Inventory.Get(); }
 
+	// 패널 크기 배율. ScaleBox로 레이아웃을 키워서 글자·아이콘이 흐려지지 않는다
+	void SetPanelScale(float InScale);
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeDestruct() override;
@@ -69,6 +72,12 @@ protected:
 
 	UPROPERTY(Transient, meta = (BindWidgetAnimOptional))
 	TObjectPtr<UWidgetAnimation> Open;
+
+	// 원래 루트를 감싸는 ScaleBox (NativeOnInitialized에서 만든다)
+	UPROPERTY(Transient)
+	TObjectPtr<class UScaleBox> PanelScaleBox;
+
+	float PanelScale = 1.f;
 
 	// 칸마다 만들 슬롯 위젯 (WBP_SOItemSlot, 부모가 SOItemSlotWidget이어야 함)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|Backpack")

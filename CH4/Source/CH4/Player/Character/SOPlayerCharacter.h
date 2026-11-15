@@ -264,6 +264,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Character | Hand")
 	ESOHandSlot GetHandSlot() const { return HandSlot; }
 
+	// 우클릭(판자 회전 키)을 누르고 있는지 (소유 클라이언트). HUD 조작 힌트가 읽는다
+	bool IsCarryRotateHeld() const { return bCarryRotateHeld; }
+
 	// 손 슬롯 바꾸기 (소유 클라이언트). 본드건 장착/해제, 판자 놓기를 함께 처리한다
 	void SelectHandSlot(ESOHandSlot NewSlot);
 

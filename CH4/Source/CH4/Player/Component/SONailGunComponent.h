@@ -137,7 +137,7 @@ protected:
 
 	// 발사선(디버그 선)을 그릴지. 박힌 못은 판자의 못 머리(ASOMaterial::AddNailMark)로 표시된다
 	UPROPERTY(EditDefaultsOnly, Category = "NailGun|Visual")
-	bool bDrawDebugNail = true;
+	bool bDrawDebugNail = false;
 
 private:
 	UFUNCTION(Server, Reliable)
