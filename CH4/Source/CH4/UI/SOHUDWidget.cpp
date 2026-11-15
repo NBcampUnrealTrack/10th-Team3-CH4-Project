@@ -26,6 +26,9 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Border.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
 
@@ -98,6 +101,18 @@ namespace
 	}
 }
 
+USOHUDWidget::USOHUDWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	// 진행 링 머티리얼을 기본값으로 걸어 둔다 (경로로 늦게 불러오면 패키징 때 빠질 수 있어서 하드 참조)
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> RingMaterial(
+		TEXT("/Game/Stick_On/UI/M_SOProgressRing.M_SOProgressRing"));
+	if (RingMaterial.Succeeded())
+	{
+		ProgressRingMaterial = RingMaterial.Object;
+	}
+}
+
 void USOHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
@@ -142,6 +157,7 @@ void USOHUDWidget::NativeOnInitialized()
 
 	SetupHandBar();
 	CreatePromptChip();
+	CreateProgressRing();
 
 	// 스태미나 바 (자동 숨김 대상)
 	for (const TCHAR* Name : { TEXT("PB_Stamina"), TEXT("PB_StaminaMax") })
@@ -279,6 +295,72 @@ void USOHUDWidget::UpdateAutoHide(float DeltaTime)
 		{
 			Widget->SetRenderOpacity(StaminaAlpha);
 		}
+	}
+}
+
+void USOHUDWidget::CreateProgressRing()
+{
+	UCanvasPanel* Root = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	if (!ProgressRingMaterial)
+	{
+		ProgressRingMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Stick_On/UI/M_SOProgressRing.M_SOProgressRing"));
+	}
+	if (!Root || !ProgressRingMaterial)
+	{
+		return; // 없으면 예전 진행 바를 쓴다
+	}
+
+	const FLinearColor Paper(FColor(0xF3, 0xE9, 0xD2));
+	const FLinearColor Ink(FColor(0x3B, 0x2A, 0x1E));
+	const float Radius = ProgressRingSize * 0.5f;
+
+	// 크림 종이 원판
+	FSlateBrush DiscBrush;
+	DiscBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+	DiscBrush.TintColor = FSlateColor(Paper);
+	DiscBrush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(Radius, Radius, Radius, Radius), FSlateColor(Ink), 2.5f);
+	DiscBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+
+	UBorder* Disc = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ProgressRingDisc"));
+	Disc->SetBrush(DiscBrush);
+	Disc->SetPadding(FMargin(ProgressRingSize * 0.14f));
+	Disc->SetHorizontalAlignment(HAlign_Fill);
+	Disc->SetVerticalAlignment(VAlign_Fill);
+
+	// 주황 링 (머티리얼의 Progress 0~1)
+	ProgressRingMID = UMaterialInstanceDynamic::Create(ProgressRingMaterial, this);
+	UImage* Ring = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("ProgressRingImage"));
+	Ring->SetBrushFromMaterial(ProgressRingMID);
+	Disc->SetContent(Ring);
+
+	ProgressRingRoot = Disc;
+	Disc->SetVisibility(ESlateVisibility::Collapsed);
+	if (UCanvasPanelSlot* RingSlot = Root->AddChildToCanvas(Disc))
+	{
+		RingSlot->SetAnchors(FAnchors(0.5f, 0.5f));
+		RingSlot->SetAlignment(FVector2D(0.f, 0.f));
+		RingSlot->SetPosition(ProgressRingOffset);
+		RingSlot->SetSize(FVector2D(ProgressRingSize));
+		RingSlot->SetAutoSize(false);
+		RingSlot->SetZOrder(21);
+	}
+}
+
+void USOHUDWidget::SetRingProgress(bool bShow, float Progress)
+{
+	if (!ProgressRingRoot)
+	{
+		return;
+	}
+	if (bShow != bRingShown)
+	{
+		bRingShown = bShow;
+		ProgressRingRoot->SetVisibility(bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (ProgressRingMID)
+	{
+		static const FName ProgressParam(TEXT("Progress"));
+		ProgressRingMID->SetScalarParameterValue(ProgressParam, FMath::Clamp(Progress, 0.f, 1.f));
 	}
 }
 
@@ -672,7 +754,16 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 	{
 		bLastJoining = bJoining;
 		LastJoinProgress = Progress;
-		OnJoinProgressUpdated(bJoining, Progress);
+		if (ProgressRingRoot)
+		{
+			// 진행 링을 쓰면 예전 진행 바는 숨겨 둔다
+			SetRingProgress(bJoining, Progress);
+			OnJoinProgressUpdated(false, 0.f);
+		}
+		else
+		{
+			OnJoinProgressUpdated(bJoining, Progress);
+		}
 	}
 
 	FText Prompt = FText::GetEmpty();

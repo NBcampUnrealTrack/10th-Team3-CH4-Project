@@ -291,7 +291,148 @@ void USOBondGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	}
 
 	UpdateFoamVisuals();
+	UpdateSprayBlobs(DeltaTime);
 	DrawBondDebug();
+}
+
+void USOBondGunComponent::UpdateSprayBlobs(float DeltaTime)
+{
+	UWorld* World = GetWorld();
+	if (!World || GetNetMode() == NM_DedicatedServer || !FoamMesh || !GetOwner())
+	{
+		return;
+	}
+
+	// 1) 뿌리는 중이면 노즐에서 조준 지점 쪽으로 덩어리를 쏜다 (모든 화면에서 같은 모양으로 보이도록 각자 만든다)
+	if (bSpraying && IsEquipped() && Magazine > 0)
+	{
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		if (GetSprayView(ViewLocation, ViewRotation))
+		{
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(BondGunSprayVisual), false, GetOwner());
+			FHitResult AimHit;
+			const FVector AimEnd = ViewLocation + ViewRotation.Vector() * SprayRange;
+			const FVector AimPoint = World->LineTraceSingleByChannel(AimHit, ViewLocation, AimEnd, ECC_Visibility, Params)
+				? AimHit.ImpactPoint : AimEnd;
+			const FVector Muzzle = !GunMeshComponent ? ViewLocation
+				: GunMeshComponent->DoesSocketExist(TEXT("Muzzle")) ? GunMeshComponent->GetSocketLocation(TEXT("Muzzle"))
+				: GunMeshComponent->GetComponentLocation();
+			const FVector AimDir = (AimPoint - Muzzle).GetSafeNormal();
+
+			SprayBlobAccumulator += DeltaTime * SprayBlobsPerSecond;
+			while (SprayBlobAccumulator >= 1.f && !AimDir.IsNearlyZero())
+			{
+				SprayBlobAccumulator -= 1.f;
+				FSprayBlob& Blob = SprayBlobs.AddDefaulted_GetRef();
+				Blob.Location = Muzzle;
+				Blob.Velocity = FMath::VRandCone(AimDir, FMath::DegreesToRadians(SprayBlobSpreadDegrees)) *
+					SprayBlobSpeed * FMath::FRandRange(0.85f, 1.1f);
+				Blob.Size = FMath::FRandRange(SprayBlobSize.X, SprayBlobSize.Y);
+				// 이번 프레임 안에서 조금씩 앞서 나가게 (덩어리가 한 점에 뭉치지 않게)
+				const float Lead = SprayBlobAccumulator / FMath::Max(SprayBlobsPerSecond, 1.f);
+				Blob.Location += Blob.Velocity * Lead;
+			}
+		}
+	}
+	else
+	{
+		SprayBlobAccumulator = 0.f;
+	}
+
+	if (SprayBlobs.Num() == 0)
+	{
+		if (SprayBlobInstances && SprayBlobInstances->GetInstanceCount() > 0)
+		{
+			SprayBlobInstances->ClearInstances();
+		}
+		return;
+	}
+
+	// 2) 날아가기: 중력을 받으며 이동, 닿으면 그 자리에서 퍼지며 사라진다
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BondGunSprayBlob), false, GetOwner());
+	const float Gravity = World->GetGravityZ() * SprayBlobGravityScale;
+	for (int32 Index = SprayBlobs.Num() - 1; Index >= 0; --Index)
+	{
+		FSprayBlob& Blob = SprayBlobs[Index];
+		Blob.Age += DeltaTime;
+
+		if (Blob.SplatAge >= 0.f)
+		{
+			Blob.SplatAge += DeltaTime;
+			if (Blob.SplatAge >= SprayBlobSplatTime)
+			{
+				SprayBlobs.RemoveAtSwap(Index);
+			}
+			continue;
+		}
+
+		if (Blob.Age >= SprayBlobLifeTime)
+		{
+			SprayBlobs.RemoveAtSwap(Index);
+			continue;
+		}
+
+		const FVector Next = Blob.Location + Blob.Velocity * DeltaTime;
+		Blob.Velocity.Z += Gravity * DeltaTime;
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, Blob.Location, Next, ECC_Visibility, Params))
+		{
+			Blob.Location = Hit.ImpactPoint;
+			Blob.SplatNormal = Hit.ImpactNormal;
+			Blob.SplatAge = 0.f;
+		}
+		else
+		{
+			Blob.Location = Next;
+		}
+	}
+
+	// 3) 그리기 (월드 좌표 인스턴스)
+	if (!SprayBlobInstances)
+	{
+		SprayBlobInstances = NewObject<UInstancedStaticMeshComponent>(GetOwner(), TEXT("BondSprayBlobInstances"));
+		SprayBlobInstances->SetStaticMesh(FoamMesh);
+		if (FoamMaterial)
+		{
+			SprayBlobInstances->SetMaterial(0, FoamMaterial);
+		}
+		SprayBlobInstances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		SprayBlobInstances->SetGenerateOverlapEvents(false);
+		SprayBlobInstances->SetCanEverAffectNavigation(false);
+		SprayBlobInstances->SetCastShadow(false);
+		SprayBlobInstances->SetupAttachment(GetOwner()->GetRootComponent());
+		SprayBlobInstances->SetAbsolute(true, true, true);
+		SprayBlobInstances->RegisterComponent();
+		SprayBlobInstances->SetWorldTransform(FTransform::Identity);
+	}
+
+	TArray<FTransform> Transforms;
+	Transforms.Reserve(SprayBlobs.Num());
+	for (const FSprayBlob& Blob : SprayBlobs)
+	{
+		float Diameter = Blob.Size;
+		FQuat Rotation = FQuat::Identity;
+		FVector Stretch(1.f);
+		if (Blob.SplatAge >= 0.f)
+		{
+			// 닿은 면을 따라 납작하게 퍼졌다가 줄어든다
+			const float T = FMath::Clamp(Blob.SplatAge / SprayBlobSplatTime, 0.f, 1.f);
+			Diameter *= FMath::Lerp(1.6f, 0.f, T * T);
+			Rotation = FRotationMatrix::MakeFromZ(Blob.SplatNormal).ToQuat();
+			Stretch = FVector(1.f, 1.f, 0.45f);
+		}
+		else
+		{
+			// 노즐에서 막 나올 때 작게 시작해 날아가는 방향으로 살짝 길쭉하게
+			Diameter *= FMath::Clamp(Blob.Age / 0.06f, 0.35f, 1.f);
+			Rotation = FRotationMatrix::MakeFromX(Blob.Velocity.GetSafeNormal()).ToQuat();
+			Stretch = FVector(1.35f, 1.f, 1.f);
+		}
+		Transforms.Emplace(Rotation, Blob.Location, Stretch * (Diameter / 100.f));
+	}
+	SprayBlobInstances->ClearInstances();
+	SprayBlobInstances->AddInstances(Transforms, false, true);
 }
 
 void USOBondGunComponent::UpdateFoamVisuals()

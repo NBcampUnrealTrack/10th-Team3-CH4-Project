@@ -47,6 +47,8 @@ class CH4_API USOHUDWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	USOHUDWidget(const FObjectInitializer& ObjectInitializer);
+
 	UFUNCTION(BlueprintCallable, Category = "SO|HUD")
 	void BindPawn(APawn* Pawn);
 
@@ -305,6 +307,29 @@ private:
 	int32 LastHandSelected = -1;
 	int32 LastBondMagazine = -1;
 	int32 LastNailMagazine = -1;
+
+	// ── 진행 링 (조준점 오른쪽 아래 종이 원판 + 주황 링). 본드 고정·해체·접합 진행도를 보여 준다 ──
+	// 링이 있으면 예전 진행 바(PB_Join)는 쓰지 않는다
+	void CreateProgressRing();
+	void SetRingProgress(bool bShow, float Progress);
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Progress")
+	TObjectPtr<class UMaterialInterface> ProgressRingMaterial;
+
+	// 조준점에서 원판 왼쪽 위까지의 거리와 원판 지름
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Progress")
+	FVector2D ProgressRingOffset = FVector2D(22.f, 10.f);
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Progress", meta = (ClampMin = "8.0"))
+	float ProgressRingSize = 40.f;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> ProgressRingRoot;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> ProgressRingMID;
+
+	bool bRingShown = false;
 
 	// ── 안내 문구 종이 칩 (예전 TXT_Prompt 알약 대신 C++가 만든다) ──
 	void CreatePromptChip();

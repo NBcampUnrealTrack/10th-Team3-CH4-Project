@@ -238,7 +238,53 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Visual", meta = (ClampMin = "1.0"))
 	float DebugDepositSize = 12.f;
 
+	// ── 분사 줄기 (표시 전용, 모든 화면) ──
+	// 뿌리는 동안 노즐에서 폼 덩어리가 날아가고, 닿은 곳에서 퍼지며 사라진다. 허공에 뿌리면 포물선으로 떨어진다
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray Visual", meta = (ClampMin = "0.0"))
+	float SprayBlobsPerSecond = 40.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray Visual", meta = (ClampMin = "1.0"))
+	float SprayBlobSpeed = 1100.f;
+
+	// 덩어리 지름 범위(cm)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray Visual")
+	FVector2D SprayBlobSize = FVector2D(2.5f, 4.5f);
+
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray Visual", meta = (ClampMin = "0.0"))
+	float SprayBlobGravityScale = 0.6f;
+
+	// 아무 데도 안 닿으면 이 시간(초) 뒤 사라짐
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray Visual", meta = (ClampMin = "0.1"))
+	float SprayBlobLifeTime = 1.2f;
+
+	// 닿은 뒤 퍼지며 사라지는 시간(초)
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray Visual", meta = (ClampMin = "0.05"))
+	float SprayBlobSplatTime = 0.35f;
+
+	// 덩어리가 퍼지는 각도(도). 실제 방울보다 조금 넓게
+	UPROPERTY(EditDefaultsOnly, Category = "BondGun|Spray Visual", meta = (ClampMin = "0.0"))
+	float SprayBlobSpreadDegrees = 4.f;
+
 private:
+	struct FSprayBlob
+	{
+		FVector Location = FVector::ZeroVector;
+		FVector Velocity = FVector::ZeroVector;
+		FVector SplatNormal = FVector::UpVector;
+		float Age = 0.f;
+		float Size = 3.f;
+		float SplatAge = -1.f; // 0 이상이면 닿아서 퍼지는 중
+	};
+
+	// 분사 줄기 덩어리 갱신·그리기 (데디케이티드 서버 제외)
+	void UpdateSprayBlobs(float DeltaTime);
+
+	TArray<FSprayBlob> SprayBlobs;
+	float SprayBlobAccumulator = 0.f;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UInstancedStaticMeshComponent> SprayBlobInstances;
+
 	UFUNCTION(Server, Reliable)
 	void Server_SetEquipped(bool bNewEquipped);
 
