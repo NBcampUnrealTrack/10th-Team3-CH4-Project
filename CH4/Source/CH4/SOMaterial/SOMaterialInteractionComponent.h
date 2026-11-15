@@ -9,7 +9,7 @@
 //   - JoinAimTolerance / JoinAimNormalDotMin : 접합 시작 판정 완화
 //
 // [연결된 곳]
-//   - ASOPlayerCharacter  : E(잡기·놓기·접합), R(지지), Alt(기울기), 휠(거리) 입력을 이 컴포넌트로 보냄
+//   - ASOPlayerCharacter  : E(잡기·놓기·해체), 좌클릭 길게(받치기), 우클릭(기울기·Q/E 돌리기), 휠(거리) 입력을 이 컴포넌트로 보냄
 //   - ASOMaterial         : 서버에서 실제 상태 변경
 //   - ASOMaterial         : 고정(TryCommitFoamJoint) 시 NotifyMaterialJoined 호출
 //   - USOHUDWidget        : 운반·지지·접합 상태를 읽어 안내 표시

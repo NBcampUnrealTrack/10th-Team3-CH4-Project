@@ -141,7 +141,7 @@ FText USOHUDWidget::GetJoinRejectText(EJoinRejectReason Reason)
 	{
 	case EJoinRejectReason::NoTarget:     return NSLOCTEXT("SOHUD", "JoinNoTarget", "근처에 지지 중인 판자가 없습니다");
 	case EJoinRejectReason::Busy:         return NSLOCTEXT("SOHUD", "JoinBusy", "지금은 접합할 수 없습니다");
-	case EJoinRejectReason::NotSupported: return NSLOCTEXT("SOHUD", "JoinNotSupported", "판자를 먼저 지지해야 합니다");
+	case EJoinRejectReason::NotSupported: return NSLOCTEXT("SOHUD", "JoinNotSupported", "판자를 먼저 받쳐 주세요");
 	case EJoinRejectReason::InvalidItem:  return NSLOCTEXT("SOHUD", "JoinInvalidItem", "접합에 쓸 재료가 없습니다");
 	case EJoinRejectReason::NotEnough:    return NSLOCTEXT("SOHUD", "JoinNotEnough", "재료가 부족합니다");
 	case EJoinRejectReason::NoSurface:    return NSLOCTEXT("SOHUD", "JoinNoSurface", "판자 끝에 붙일 면이 없습니다");

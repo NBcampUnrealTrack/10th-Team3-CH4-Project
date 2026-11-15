@@ -435,7 +435,7 @@ void ASOMaterial::SetStateInternal(EMaterialState NewState, ACharacter* NewLeade
 	DragOverstretchTime = 0.f;
 	// 잡을 때마다 판자-카메라 yaw 차이를 다시 잰다 (첫 Tick에서 계산)
 	bHasCarryYawOffset = false;
-	// Alt 기울기 유지도 새로 잡을 때마다 초기화 (기울이기 전에는 반대쪽 끝이 자연스럽게 끌린다)
+	// 우클릭 기울기 유지도 새로 잡을 때마다 초기화 (기울이기 전에는 반대쪽 끝이 자연스럽게 끌린다)
 	bHasHeldElevation = false;
 	ElevationErrorIntegral = 0.f;
 	// 단단히 쥐기: 잡은 순간의 자세(롤)를 첫 Tick에서 다시 잰다
@@ -712,10 +712,10 @@ bool ASOMaterial::TryGetSupporReachRatio(
 
 bool ASOMaterial::HasRider() const
 {
-	//발판이 쓰이고 있는지 확인
+	// 이 판자를 밟고 서 있는 캐릭터가 있는지 (캐릭터의 이동 기반이 판자 메시인지)
 	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
 	{
-		if (It->GetMovementBase() == MeshComponent.Get())
+		if (It->GetMovementBaseObject() == MeshComponent.Get())
 		{
 			return true;
 		}
@@ -2120,11 +2120,11 @@ void ASOMaterial::ApplyCarryPhysicsSettings(bool bCarrying)
  *
  * [호출]   ASOMaterial::Tick (서버, 상태가 Carried이고 bUsePhysicsDrag일 때)
  * [읽는 값] 들고 있는 캐릭터의 "GrabPoint" 컴포넌트 위치, 조준 방향, CarryDistance(휠),
- *          HeldElevationDegrees(Alt 기울기), CarryYawOffset(잡을 때 판자-카메라 각도 차)
+ *          HeldElevationDegrees(우클릭 기울기), CarryYawOffset(잡을 때 판자-카메라 각도 차)
  *
  * [처리 순서]
  *   1) 잡은 지점을 손 앞 목표로 당기는 스프링-댐퍼 (Drag* 값)
- *   2) Alt로 기울였으면 그 각도를 유지 (HoldElevation*, 무게로 처지는 만큼 적분 보정)
+ *   2) 우클릭으로 기울였으면 그 각도를 유지 (HoldElevation*, 무게로 처지는 만큼 적분 보정)
  *   3) 카메라 yaw를 따라 판자를 수평으로 돌림 (YawFollow*)
  *   4) 잡은 지점이 DragBreakDistance 이상 벌어진 채 DragBreakTime이 지나면 놓침
  *      → 캐릭터의 USOMaterialInteractionComponent::ForceRelease 호출
@@ -2164,7 +2164,7 @@ void ASOMaterial::TickPhysicsDrag(float DeltaSeconds)
 
 	MeshComponent->AddForceAtLocation(Acceleration * MeshComponent->GetMass(), GrabWorld);
 
-	// 2) Alt 기울기 유지: 한 번 기울이면 "반대쪽 끝의 높이 각도(elevation)"를 놓을 때까지 유지한다.
+	// 2) 우클릭 기울기 유지: 한 번 기울이면 "반대쪽 끝의 높이 각도(elevation)"를 놓을 때까지 유지한다.
 	//    회전축 = (판자 수평 방향 × 위쪽). 이 축으로 + 회전하면 반대쪽 끝이 올라간다.
 	//    P(비례) + I(적분, 무게로 처지는 만큼 보정) + D(감쇠) 제어. pitch 성분에만 토크를 준다.
 	FVector AwayAxis;
@@ -2198,7 +2198,7 @@ void ASOMaterial::TickPhysicsDrag(float DeltaSeconds)
 	}
 
 	// 3) 카메라 yaw 따라가기: 잡은 순간의 "판자 방향 - 카메라 방향" 차이를 유지하도록 월드 Z축으로만 돌린다.
-	//    pitch·roll에는 토크를 주지 않는다. Alt를 누르는 동안은 카메라가 멈추므로 판자 yaw도 그대로다.
+	//    pitch·roll에는 토크를 주지 않는다. 우클릭을 누르는 동안은 카메라가 멈추므로 판자 yaw도 그대로다.
 	float HeadingYaw = 0.f;
 	if (bYawFollowsCamera && YawFollowStiffness > 0.f && GetCarryHeadingYaw(HeadingYaw))
 	{

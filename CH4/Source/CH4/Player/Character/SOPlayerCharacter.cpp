@@ -118,6 +118,8 @@ void ASOPlayerCharacter::HandleSupportChanged(bool bIsSupporting)
 		if (PS)
 		{
 			PS->SetbIsSupporting(true);
+			// ChangeDrain은 회복 타이머를 멈추지 않으므로 StartDrain으로 먼저 회복을 끈다 (안 그러면 소모·회복이 같이 돈다)
+			PS->StartDrain(SupportStaminaDrainPerSec);
 			PS->ChangeDrain(SupportStaminaDrainPerSec);
 		}
 		Timers.SetTimer(SupportStaminaTimer, this, &ASOPlayerCharacter::CheckSupportStamina, 0.1f, true);
@@ -150,8 +152,9 @@ void ASOPlayerCharacter::CheckSupportStamina()
 		return;
 	}
 
-	// 달리기 키를 뗄 때 등 다른 코드가 회복으로 바꿔도 지지 중에는 계속 소모되게 유지
-	// (ChangeDrain은 같은 값으로 이미 소모 중이면 아무것도 하지 않는다)
+	// 달리기 키를 뗄 때 등 다른 코드가 회복을 켜도 지지 중에는 소모만 돌게 유지
+	// StartDrain: 회복 타이머를 끈다 / ChangeDrain: 소모 속도를 지지 값으로 맞춘다 (같은 값이면 아무것도 안 함)
+	PS->StartDrain(SupportStaminaDrainPerSec);
 	PS->ChangeDrain(SupportStaminaDrainPerSec);
 }
 #pragma endregion
@@ -198,12 +201,7 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	EIC->BindAction(InteractionAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleInteractionInput);
 	EIC->BindAction(InteractionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleInteractionInput);
 
-	// 판자 지지/회전. BP에서 액션을 지정하지 않았으면 바인딩하지 않는다.
-	// [보류] 손으로 지지(R) 바인딩
-	// if (SupportAction)
-	// {
-	// 	EIC->BindAction(SupportAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleSupportInput);
-	// }
+	// 판자 회전·거리. BP에서 액션을 지정하지 않았으면 바인딩하지 않는다. (받치기는 좌클릭 ActionAction에서 처리)
 	if (CarryRotateAction)
 	{
 		EIC->BindAction(CarryRotateAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandleCarryRotateInput);
@@ -345,7 +343,7 @@ void ASOPlayerCharacter::HandleLookInput(const FInputActionValue& InValue)
 		}
 	}
 
-	// Alt를 누른 채 판자를 들고 있으면 마우스 입력을 판자 회전으로 쓰고 카메라는 고정한다.
+	// 우클릭을 누른 채 판자를 들고 있으면 마우스 입력을 판자 기울이기로 쓰고 카메라는 고정한다.
 	// HandleCarryLookInput은 들고 있는 판자가 없거나 회전 키가 아니면 false를 돌려준다.
 	// 좌우(X)는 무시하고 위아래(Y)만 판자 기울기로 보낸다
 	if (bCarryRotateHeld && MaterialInteractionComp &&
@@ -651,18 +649,6 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 		InventoryComp->RequestEquipBackpack();
 	}
 }
-
-// [보류] 손으로 지지(R) 입력
-/*
-void ASOPlayerCharacter::HandleSupportInput(const FInputActionValue& InValue)
-{
-	// R: 들고 있으면 지지(고정), 지지 중이면 해제하고 다시 들기. 판단은 서버(Server_ToggleSupport)가 한다.
-	if (MaterialInteractionComp && InValue.Get<bool>())
-	{
-		MaterialInteractionComp->RequestToggleSupport();
-	}
-}
-*/
 
 void ASOPlayerCharacter::HandleCarryRotateInput(const FInputActionValue& InValue)
 {

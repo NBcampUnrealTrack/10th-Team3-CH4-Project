@@ -3,7 +3,7 @@
 //
 // [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
 //   - 물리 끌기 운반 (#pragma region PhysicsDrag) : 운반 중에도 물리를 유지하고 잡은 지점만 손 앞으로 당김
-//       · 휠 거리(AdjustCarryDistance), 카메라 yaw 따라가기, Alt 기울기 유지(RotateCarryTarget)
+//       · 휠 거리(AdjustCarryDistance), 카메라 yaw 따라가기, 우클릭 기울기·Q/E 돌리기 유지(RotateCarryTarget)
 //   - End 소켓이 없는 메시도 판자 끝을 계산 (GetEndLocation)
 //   - 관대한 접촉 판정 (IsStaticJointFaceInContact, Joint|Contact 값)
 //   - 두 번째 끝 접합 허용(Joined), 폼 고정(TryCommitFoamJoint / CanJoinToSurface / CanAcceptJoint)
@@ -452,7 +452,7 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float MaxCarryDistance = 220.f;
 
-	// (물리 끌기 아닐 때만 사용) Alt 회전 입력 후 이 시간(초) 동안만 목표 각도로 비틀어 준다
+	// (물리 끌기 아닐 때만 사용) 우클릭 회전 입력 후 이 시간(초) 동안만 목표 각도로 비틀어 준다
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float RotateHoldTime = 0.3f;
 
@@ -460,8 +460,8 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float RotateStiffness = 60.f;
 
-	// ── Alt 기울기 유지 ──
-	// Alt로 한 번 기울이면 그 각도(반대쪽 끝의 높이 각도)를 놓을 때까지 유지한다.
+	// ── 우클릭 기울기 유지 ──
+	// 우클릭+마우스로 한 번 기울이면 그 각도(반대쪽 끝의 높이 각도)를 놓을 때까지 유지한다.
 	// 무게 때문에 처지는 만큼은 적분(I) 항이 서서히 보정한다.
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float HoldElevationStiffness = 150.f;
@@ -556,7 +556,7 @@ private:
 	float CarryYawOffset = 0.f;
 	bool bHasCarryYawOffset = false;
 
-	// Alt로 정한 기울기(도). bHasHeldElevation이면 이 각도를 계속 유지한다
+	// 우클릭으로 정한 기울기(도). bHasHeldElevation이면 이 각도를 계속 유지한다
 	float HeldElevationDegrees = 0.f;
 	bool bHasHeldElevation = false;
 	float ElevationErrorIntegral = 0.f;

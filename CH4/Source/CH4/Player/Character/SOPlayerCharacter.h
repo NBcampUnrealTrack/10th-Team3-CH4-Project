@@ -4,8 +4,8 @@
 // [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
 //   - GrabPointComp ("GrabPoint" 태그) : 판자 운반 기준점. 없으면 판자를 들어 올리지 못함
 //   - BondGunComp : 본드건(폼건) / NailGunComp : 네일건
-//   - 입력 : CarryRotateAction(우클릭), CarryDistanceAction(휠), EquipSlotActions(1~5), DropAction(G), BackpackAction(Tab)
-//            SupportAction(R)은 보류 (바인딩 안 함)
+//   - 입력 : CarryRotateAction(우클릭), CarryYawAction(우클릭+Q/E), CarryDistanceAction(휠), EquipSlotActions(1~5),
+//            DropAction(G), BackpackAction(Tab)
 //
 // [키 배치] (2026-11-12 개편. 액션↔키 연결은 IMC_PlayerController)
 //   1          : 빈손
@@ -15,15 +15,15 @@
 //                (같은 키를 다시 누르면 빈손)
 //   좌클릭     : 손 슬롯에 따라 - 빈손: 등반 / 본드건: 폼 분사 / 네일건: 못 한 발
 //                / 본드·못 아이템: 본드건·네일건 탄창 충전
+//                판자를 들고 있으면 길게 눌러 그 자리에 받치기 (떼면 다시 듦. so.SupportToggle 1이면 토글)
 //   (고정)     팀원이 들고 대고 있는 판자에도 본드·못으로 고정할 수 있다 (고정되면 그 사람 손에서 빠짐)
 //   E          : 상호작용 - 판자 잡기 ↔ 놓기 → 고정된 판자면 길게 눌러 해체(2초, 떼면 취소)
 //                → 앞에 배낭 멘 팀원이 있으면 그 배낭 열기/닫기 → 아니면 아이템 줍기·배낭 메기
 //                해체: 접합이 모두 풀리고 판자가 75%로 짧아져 떨어진다. 2번 해체된 판자를 또 해체하면 부서진다
-//   우클릭     : 들고 있는 판자 기울이기 (IA_CarryRotate)
+//   우클릭     : 들고 있는 판자 - 마우스 위아래로 기울이기 (IA_CarryRotate), Q/E로 좌우 돌리기 (IA_CarryYaw)
 //   휠         : 판자를 멀리/가까이
 //   G          : 손에 든 4·5번 아이템 버리기 (본드건·네일건은 못 버림)
 //   Tab        : 내 배낭 패널 열기/닫기 (배낭 슬롯은 열었을 때만 보임, 커서 표시)
-//   (보류) R 손으로 지지 - 주석 처리됨
 //   등반(파이프·턱 잡기)은 빈손일 때만 된다
 //
 // [연결된 곳]
@@ -163,16 +163,12 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> InventoryAction;
 
-	// E: 판자 잡기/놓기 토글. 지지 중이거나 잡을 판자가 없으면 길게 눌러 접합
+	// E: 상호작용 (판자 잡기/놓기, 받치는 중이면 손 놓기, 고정된 판자 길게 눌러 해체, 팀원 배낭, 줍기)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> InteractionAction;
 
-	// R: 들고 있는 판자를 지지(고정) ↔ 지지 해제 후 다시 들기 (IA_Support, Boolean)
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
-	TObjectPtr<UInputAction> SupportAction;
-
-	// Left Alt 누르는 동안: 마우스 위아래가 카메라 대신 들고 있는 판자를 기울임 (IA_CarryRotate, Boolean)
-	// 마우스를 위로 올리면 캐릭터 기준 반대쪽 끝이 올라간다. 좌우 회전은 하지 않는다.
+	// 우클릭 누르는 동안: 마우스 위아래가 카메라 대신 들고 있는 판자를 기울임 (IA_CarryRotate, Boolean)
+	// 마우스를 위로 올리면 캐릭터 기준 반대쪽 끝이 올라간다. 좌우 회전은 Q/E (CarryYawAction).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> CarryRotateAction;
 
@@ -196,7 +192,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	float CarryDistanceStep = 15.f;
 
-	// Alt 기울이기 방향이 반대로 느껴지면 켠다
+	// 우클릭 기울이기 방향이 반대로 느껴지면 켠다
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	bool bInvertCarryPitch = false;
 
@@ -241,9 +237,6 @@ protected:
 	void HandleInventoryInput(const FInputActionValue& InValue);
 	
 	void HandleInteractionInput(const FInputActionValue& InValue);
-
-	// [보류] 손으로 지지(R) 입력
-	// void HandleSupportInput(const FInputActionValue& InValue);
 
 	void HandleCarryRotateInput(const FInputActionValue& InValue);
 
