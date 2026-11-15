@@ -276,19 +276,21 @@ protected:
 	// 손에 든 아이템 사용 (좌클릭). 본드 아이템이면 본드건 탄창 충전
 	void UseHeldItem();
 
-	// [보류] 손으로 지지(R) 기능. 키 배치 개편으로 빠짐. 다시 쓸 때 .cpp의 Support 영역과 함께 주석 해제
-	// 지지 시작/종료 알림 (USOMaterialInteractionComponent::OnSupportChanged). 소유 클라이언트에서
-	// 스태미나 소모를 켜고 끄며, 지지 중에는 이동·점프를 막는다
-	// UFUNCTION()
-	// void HandleSupportChanged(bool bIsSupporting);
+	// 손으로 지지(판자를 든 채 좌클릭 길게). 지지 시작/종료 알림 (USOMaterialInteractionComponent::OnSupportChanged).
+	// 소유 클라이언트에서 스태미나 소모를 켜고 끄며, 지지 중에는 이동·점프를 막는다
+	UFUNCTION()
+	void HandleSupportChanged(bool bIsSupporting);
 
 	// 지지 중 0.1초마다: 스태미나 소모 유지, 0이면 자동으로 손을 놓는다
-	// void CheckSupportStamina();
+	void CheckSupportStamina();
 
-	// bool IsSupportingMaterial() const;
+	bool IsSupportingMaterial() const;
 
 private:
-	// FTimerHandle SupportStaminaTimer;
+	FTimerHandle SupportStaminaTimer;
+
+	// 판자를 든 채 좌클릭을 누르고 있는지 (떼면 받치기를 끝낸다)
+	bool bSupportHeld = false;
 
 	// 지금 손에 든 것 (소유 클라이언트가 관리. 서버가 알아야 하는 본드건 장착은 BondGunComp가 복제)
 	ESOHandSlot HandSlot = ESOHandSlot::Empty;
@@ -306,7 +308,7 @@ private:
 	bool bDismantleHeld = false;
 
 
-	// Alt(회전 키)를 누르고 있는지. HandleLookInput이 카메라 대신 판자 회전으로 보낸다.
+	// 우클릭(회전 키)을 누르고 있는지. HandleLookInput이 카메라 대신 판자 기울이기로 보낸다.
 	bool bCarryRotateHeld = false;
 
 	// IMC_CarryRotate를 켜 두었는지

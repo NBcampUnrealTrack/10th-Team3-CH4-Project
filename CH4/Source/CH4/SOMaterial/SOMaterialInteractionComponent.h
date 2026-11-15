@@ -96,6 +96,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Material")
 	void RequestToggleSupport();
 
+	// 좌클릭 길게: true = 들고 있는 판자를 그 자리에 받치기, false = 받치기를 끝내고 다시 들기
+	// (위에 사람이 있거나 고정됐으면 다시 들지 않고 손만 놓는다)
+	void RequestSetSupportHeld(bool bHeld);
+
 	// 지지(손으로 잡기)를 풀고 판자를 놓는다. 고정점이 없으면 판자는 물리로 떨어진다
 	// (E를 누를 때, 스태미나가 다 떨어졌을 때 SOPlayerCharacter가 호출)
 	UFUNCTION(BlueprintCallable, Category = "Material|Support")
@@ -196,6 +200,9 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void Server_ToggleSupport();
+
+	UFUNCTION(Server, Reliable)
+	void Server_SetSupportHeld(bool bHeld);
 
 	UFUNCTION(Server, Reliable)
 	void Server_ReleaseSupport();

@@ -112,16 +112,23 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "SO|HUD|Material")
 	void OnJoinRejectedNotice(EJoinRejectReason Reason, const FText& Message);
 
-	// 키 안내는 SOPlayerCharacter의 입력 배치(E 상호작용, 1~5 손 슬롯, 우클릭 기울이기)와 맞춰야 한다
+	// 키 안내는 SOPlayerCharacter의 입력 배치(E 상호작용, 좌클릭 받치기, 휠 거리, 우클릭 기울이기·Q/E 돌리기)와 맞춰야 한다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt2", "E 놓기 · 휠 거리 · 우클릭+마우스 기울이기");
+	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt3", "E 놓기 · 좌클릭 길게 받치기 · 휠 거리 · 우클릭+마우스 기울이기 · 우클릭+Q/E 돌리기");
 
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	FText JoinPromptText = NSLOCTEXT("SOHUD", "JoinPrompt", "접합 중... E를 계속 누르세요");
 
 	// 지지 중일 때 프롬프트. 비워 두면 표시하지 않는다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText SupportPromptText = NSLOCTEXT("SOHUD", "SupportPrompt", "손으로 잡는 중 (스태미나 소모) · E 손 놓기");
+	FText SupportPromptText = NSLOCTEXT("SOHUD", "SupportPrompt2", "받치는 중 (스태미나 소모) · 좌클릭을 떼면 다시 들기 · E 손 놓기");
+
+	// 위에 사람이 서 있어 판자를 들 수 없을 때 잠깐 보여 주는 안내
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
+	FText RiderBlockedPromptText = NSLOCTEXT("SOHUD", "RiderBlockedPrompt", "위에 사람이 있어 판자를 들 수 없어요");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "0.0"))
+	float RiderBlockedShowTime = 2.f;
 
 	// 본드건 장착 중 (분사 전)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
@@ -221,6 +228,9 @@ private:
 
 	UFUNCTION()
 	void NativeOnSupportBlockedByRider();
+
+	// 마지막으로 "위에 사람이 있어 못 듦" 알림을 받은 시각
+	double LastRiderBlockedTime = -1000.0;
 
 	UFUNCTION()
 	void NativeOnJoinRejected(EJoinRejectReason Reason);

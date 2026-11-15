@@ -622,6 +622,19 @@ bool ASOMaterial::BeginSupport(ACharacter* Requester)
 		return false;
 	}
 
+	// 들고 있는 판자는 사람을 통과하므로, 사람과 겹친 채로 굳히면 그 사람이 판자에 끼인다
+	if (bUsePhysicsDrag)
+	{
+		TArray<FOverlapResult> PawnOverlaps;
+		const FComponentQueryParams Params(SCENE_QUERY_STAT(MaterialSupportPawnOverlap), this);
+		GetWorld()->ComponentOverlapMulti(PawnOverlaps, MeshComponent, GetActorLocation(), GetActorQuat(), Params,
+			FCollisionObjectQueryParams(ECC_Pawn));
+		if (PawnOverlaps.Num() > 0)
+		{
+			return false;
+		}
+	}
+
 	SetState(EMaterialState::Supported, Requester);
 	return GetState() == EMaterialState::Supported;
 }
@@ -674,6 +687,13 @@ bool ASOMaterial::TryGetSupporReachRatio(
 	if (GetState() != EMaterialState::Carried)
 	{
 		return false;
+	}
+
+	// 물리 끌기는 판자가 늘 손(시점) 앞에 있으므로 손이 닿는지 따로 재지 않는다 (멀어지면 DragBreakDistance로 놓친다)
+	if (bUsePhysicsDrag)
+	{
+		OutRatio = 0.f;
+		return true;
 	}
 
 	const USceneComponent* Hand =Requester->FindComponentByTag<USceneComponent>(GrabPointTag);

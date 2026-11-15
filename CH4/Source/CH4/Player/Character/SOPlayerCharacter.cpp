@@ -18,6 +18,13 @@
 #include "Player/Component/SONailGunComponent.h"
 #include "UI/SOHUDWidget.h"
 
+// 혼자 PIE 두 창으로 테스트할 때: 1이면 좌클릭이 받치기 토글 (누르면 받치고, 다시 누르면 다시 든다)
+static TAutoConsoleVariable<bool> CVarSupportToggle(
+	TEXT("so.SupportToggle"),
+	false,
+	TEXT("1: left click toggles plank support instead of hold (for solo multi-window testing)."),
+	ECVF_Cheat);
+
 
 ASOPlayerCharacter::ASOPlayerCharacter()
 {
@@ -77,17 +84,16 @@ void ASOPlayerCharacter::BeginPlay()
 
 	SetState(ECurrentPlayerState::Idle);
 
-	// [보류] 손으로 지지(R) 기능은 키 배치 개편으로 빠짐 (혼자 접합 불가 = 협동 규칙). 다시 쓸 때 주석 해제
-	// 지지 시작/종료를 받아 스태미나 소모·이동 잠금을 처리 (서버·클라 모두 알림이 오지만 소유자만 처리)
-	// if (MaterialInteractionComp)
-	// {
-	// 	MaterialInteractionComp->OnSupportChanged.AddUniqueDynamic(this, &ASOPlayerCharacter::HandleSupportChanged);
-	// }
+	// 손으로 지지(판자를 든 채 좌클릭 길게): 지지 시작/종료를 받아 스태미나 소모·이동 잠금을 처리
+	// (서버·클라 모두 알림이 오지만 소유자만 처리)
+	if (MaterialInteractionComp)
+	{
+		MaterialInteractionComp->OnSupportChanged.AddUniqueDynamic(this, &ASOPlayerCharacter::HandleSupportChanged);
+	}
 }
 
 #pragma region Support
-// [보류] 손으로 지지(R) 기능. 키 배치 개편으로 빠져서 통째로 주석 처리. 다시 쓸 때 헤더 선언과 함께 주석 해제
-/*
+// 손으로 지지: 판자를 든 채 좌클릭을 누르고 있으면 그 자리에 받친다 (다른 플레이어가 밟을 수 있음)
 bool ASOPlayerCharacter::IsSupportingMaterial() const
 {
 	return MaterialInteractionComp && MaterialInteractionComp->IsSupporting();
@@ -148,7 +154,6 @@ void ASOPlayerCharacter::CheckSupportStamina()
 	// (ChangeDrain은 같은 값으로 이미 소모 중이면 아무것도 하지 않는다)
 	PS->ChangeDrain(SupportStaminaDrainPerSec);
 }
-*/
 #pragma endregion
 
 void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -251,11 +256,11 @@ void ASOPlayerCharacter::HandleMoveInput(const FInputActionValue& InValue)
 	{
 		return;
 	}
-	// [보류] 판자를 손으로 잡고(지지) 있는 동안은 이동 불가. 시점(마우스)만 움직일 수 있다
-	// if (IsSupportingMaterial())
-	// {
-	// 	return;
-	// }
+	// 판자를 손으로 받치고(지지) 있는 동안은 이동 불가. 시점(마우스)만 움직일 수 있다
+	if (IsSupportingMaterial())
+	{
+		return;
+	}
 	if(ParkourComp->GetbIsGrabbed())
 	{
 		if (InValue.Get<FVector2D>().X < 0.0f)
@@ -355,11 +360,11 @@ void ASOPlayerCharacter::HandleLookInput(const FInputActionValue& InValue)
 
 void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 {
-	// [보류] 판자를 손으로 잡고(지지) 있는 동안은 점프 불가
-	// if (IsSupportingMaterial())
-	// {
-	// 	return;
-	// }
+	// 판자를 손으로 받치고(지지) 있는 동안은 점프 불가
+	if (IsSupportingMaterial())
+	{
+		return;
+	}
 	if(InValue.Get<bool>())
 	{
 		if (ParkourComp->GetbIsGrabbed())
@@ -483,6 +488,25 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 		break;
 	}
 
+	// 빈손으로 판자를 들고 있거나 받치는 중: 누르고 있는 동안 그 자리에 받친다 (떼면 다시 든다)
+	if (MaterialInteractionComp && (MaterialInteractionComp->GetCarriedMaterial() || MaterialInteractionComp->IsSupporting()))
+	{
+		if (InValue.Get<bool>() && !bSupportHeld)
+		{
+			bSupportHeld = true;
+			if (CVarSupportToggle.GetValueOnGameThread())
+			{
+				// 테스트용 토글: 누를 때마다 받치기 ↔ 다시 들기
+				MaterialInteractionComp->RequestSetSupportHeld(!MaterialInteractionComp->IsSupporting());
+			}
+			else if (MaterialInteractionComp->GetCarriedMaterial())
+			{
+				MaterialInteractionComp->RequestSetSupportHeld(true);
+			}
+		}
+		return;
+	}
+
 	// 빈손: 등반 (파이프 잡기)
 	if (InValue.Get<bool>())
 	{
@@ -515,6 +539,17 @@ void ASOPlayerCharacter::HandleStopActionInput(const FInputActionValue& InValue)
 {
 	bItemUseHeld = false;
 	bNailFireHeld = false;
+
+	// 좌클릭을 떼면 받치기를 끝내고 다시 든다 (위에 사람이 있거나 고정됐으면 손만 놓는다)
+	if (bSupportHeld)
+	{
+		bSupportHeld = false;
+		// 토글 모드(so.SupportToggle 1)에서는 떼도 그대로 받친다 (창을 바꿔 포커스를 잃어도 유지)
+		if (MaterialInteractionComp && !CVarSupportToggle.GetValueOnGameThread())
+		{
+			MaterialInteractionComp->RequestSetSupportHeld(false);
+		}
+	}
 
 	// 좌클릭을 떼면 본드 분사 중지
 	if (bBondSprayHeld)
@@ -582,12 +617,12 @@ void ASOPlayerCharacter::HandleInteractionInput(const FInputActionValue& InValue
 		return;
 	}
 
-	// [보류] 손으로 지지 중이면 손 놓기
-	// if (MaterialInteractionComp->IsSupporting())
-	// {
-	// 	MaterialInteractionComp->RequestReleaseSupport();
-	// 	return;
-	// }
+	// 손으로 받치는 중이면 손 놓기 (고정점이 없으면 판자가 떨어짐)
+	if (MaterialInteractionComp->IsSupporting())
+	{
+		MaterialInteractionComp->RequestReleaseSupport();
+		return;
+	}
 
 	// 조준한 판자를 잡는다. 손이 하나라서 손에 든 것은 먼저 내려놓고 빈손이 된다
 	if (MaterialInteractionComp->TryRequestGrab())

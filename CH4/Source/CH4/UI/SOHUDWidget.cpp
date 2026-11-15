@@ -276,9 +276,15 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 	}
 
 	FText Prompt = FText::GetEmpty();
+	const UWorld* PromptWorld = GetWorld();
+	const bool bRiderBlockedRecent = PromptWorld && PromptWorld->GetTimeSeconds() - LastRiderBlockedTime <= RiderBlockedShowTime;
 	if (Interaction)
 	{
-		if (bLegacyJoining)
+		if (bRiderBlockedRecent)
+		{
+			Prompt = RiderBlockedPromptText;
+		}
+		else if (bLegacyJoining)
 		{
 			Prompt = JoinPromptText;
 		}
@@ -427,6 +433,10 @@ void USOHUDWidget::NativeOnSupportReachWarningChanged(bool bWarningActive)
 
 void USOHUDWidget::NativeOnSupportBlockedByRider()
 {
+	if (const UWorld* World = GetWorld())
+	{
+		LastRiderBlockedTime = World->GetTimeSeconds();
+	}
 	OnSupportBlockedByRider();
 }
 

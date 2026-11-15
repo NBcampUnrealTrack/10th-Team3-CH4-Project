@@ -142,6 +142,49 @@ void USOMaterialInteractionComponent::RequestToggleSupport()
 	}
 }
 
+void USOMaterialInteractionComponent::RequestSetSupportHeld(bool bHeld)
+{
+	if (ACharacter* Me = GetOwnerCharacter(); Me && Me->IsLocallyControlled())
+	{
+		if (bHeld)
+		{
+			GetWorld()->GetTimerManager().ClearTimer(CarryLookTimer);
+			PendingCarryLook = FVector2D::ZeroVector;
+			PendingCarryLookMaterial.Reset();
+		}
+		Server_SetSupportHeld(bHeld);
+	}
+}
+
+void USOMaterialInteractionComponent::Server_SetSupportHeld_Implementation(bool bHeld)
+{
+	if (bHeld)
+	{
+		if (CarriedMaterial && !SupportedMaterial)
+		{
+			BeginSupport();
+		}
+		return;
+	}
+
+	ASOMaterial* Material = SupportedMaterial.Get();
+	if (!IsValid(Material) || Material->GetState() != EMaterialState::Supported || Material->GetLeader() != GetOwnerCharacter())
+	{
+		return;
+	}
+
+	// 고정점이 없고 위에 아무도 없으면 다시 든다. 그 외에는 손만 놓는다 (위에 선 사람은 판자와 함께 떨어진다)
+	if (Material->GetJointCount() == 0 && !Material->HasRider())
+	{
+		TryGrab(Material);
+		if (CarriedMaterial.Get() == Material)
+		{
+			return;
+		}
+	}
+	EndSupport();
+}
+
 bool USOMaterialInteractionComponent::HandleCarryLookInput(
 	float MouseX, float MouseY, bool bRotateKeyDown)
 {
@@ -453,6 +496,13 @@ void USOMaterialInteractionComponent::TryGrab(
 	if (!RequestedLocalPoint || RequestedLocalPoint->ContainsNaN() ||
 		Material->GetState() != EMaterialState::Free)
 	{
+		return;
+	}
+
+	// 위에 사람이 서 있는 판자는 들 수 없다 (들면 그 사람이 판자를 뚫고 떨어진다)
+	if (Material->HasRider())
+	{
+		Client_SupportResumeBlockedByRider();
 		return;
 	}
 
