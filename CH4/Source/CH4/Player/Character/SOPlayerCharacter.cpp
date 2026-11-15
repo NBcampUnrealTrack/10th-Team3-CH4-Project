@@ -656,6 +656,22 @@ void ASOPlayerCharacter::HandleCarryRotateInput(const FInputActionValue& InValue
 	bCarryRotateHeld = InValue.Get<bool>();
 
 	// 판자를 들고 있을 때만 Q/E 매핑을 켠다 (켜져 있는 동안 E는 상호작용 대신 회전)
+	SyncCarryRotateMapping();
+
+	// 우클릭을 누른 채로 판자를 새로 집거나 놓칠 수 있으므로, 누르고 있는 동안 0.1초마다 맞춰 준다
+	FTimerManager& Timers = GetWorldTimerManager();
+	if (bCarryRotateHeld)
+	{
+		Timers.SetTimer(CarryRotateSyncTimer, this, &ASOPlayerCharacter::SyncCarryRotateMapping, 0.1f, true);
+	}
+	else
+	{
+		Timers.ClearTimer(CarryRotateSyncTimer);
+	}
+}
+
+void ASOPlayerCharacter::SyncCarryRotateMapping()
+{
 	SetCarryRotateMappingActive(bCarryRotateHeld && MaterialInteractionComp && MaterialInteractionComp->GetCarriedMaterial());
 }
 

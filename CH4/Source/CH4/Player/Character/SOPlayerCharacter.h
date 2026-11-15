@@ -247,6 +247,11 @@ protected:
 	// 우클릭 회전 중 Q/E 매핑 켜기/끄기 (소유 클라이언트)
 	void SetCarryRotateMappingActive(bool bActive);
 
+	// 우클릭을 누르고 있고 판자를 들고 있으면 Q/E 매핑을 켜고, 아니면 끈다
+	void SyncCarryRotateMapping();
+
+	FTimerHandle CarryRotateSyncTimer;
+
 	// 키 1~5. KeyIndex = EquipSlotActions 배열 번호 = ESOHandSlot 값
 	void HandleEquipSlotInput(int32 KeyIndex);
 
