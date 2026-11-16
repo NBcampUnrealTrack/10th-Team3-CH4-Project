@@ -257,7 +257,7 @@ void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 		if (ParkourComp->GetbIsGrabbed())
 		{
 			ParkourComp->DetachLedge();
-			FVector Velocity = FVector(0.0f, 0.0f, 550.f);
+			FVector Velocity = FVector(0.0f, 0.0f, 600.f);
 			LaunchCharacter(Velocity, false, true);
 			if (!HasAuthority())
 			{
@@ -302,6 +302,9 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 			{
 				SetSprint(true);
 				SetState(ECurrentPlayerState::Run);
+				CurrentAnimSpeed = AnimSpeed;
+				Server_GetAnimSpeed(AnimSpeed);
+
 				PS->StartDrain(20.0f);
 			}
 		}
@@ -311,6 +314,8 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 			{
 				SetSprint(false);
 				SetState(ECurrentPlayerState::Wake);
+				CurrentAnimSpeed = 0;
+				Server_GetAnimSpeed(0);
 				PS->StartRegenStamina();
 			}
 		}
@@ -499,6 +504,11 @@ void ASOPlayerCharacter::SetSprint(bool Temp)
 void ASOPlayerCharacter::ApplySprint(bool Temp)
 {
 	GetCharacterMovement()->MaxWalkSpeed = Temp ? RunSpeed : NormalSpeed;
+}
+
+void ASOPlayerCharacter::Server_GetAnimSpeed_Implementation(float Temp)
+{
+	CurrentAnimSpeed = Temp;
 }
 
 void ASOPlayerCharacter::Server_SetSprint_Implementation(bool Temp)

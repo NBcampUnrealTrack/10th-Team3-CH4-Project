@@ -79,7 +79,7 @@ protected:
 	TObjectPtr<USOBondGunComponent> BondGunComp;
 #pragma endregion
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | State")
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Character | State")
 	ECurrentPlayerState CharacterState;
 
 	UPROPERTY()
@@ -94,6 +94,11 @@ protected:
 	float SpeedMulitplier;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character | Movement")
 	float RunSpeed;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	float AnimSpeed;
+
+	float CurrentAnimSpeed;
 protected:
 	virtual void BeginPlay() override;
 
@@ -102,11 +107,22 @@ protected:
 	virtual void Landed(const FHitResult& Hit) override;
 
 public:
+	USOParkourComponent* GetParkourComponent() const { return ParkourComp;}
+
+	USOHoldingPipeComponent* GetHoldingPipeComponent() const { return HoldingPipeComp; }
+
+	USOExtendHandComponent* GetExtendHandComponent() const { return ExtendHandComponent; }
+
+	float GetCurrentAnimSpeed() { return CurrentAnimSpeed; }
+
+	void SetAnimSpeed(float Temp) { AnimSpeed = Temp; }
+
 	void SetState(ECurrentPlayerState Temp);
 
 	// 입력 차단 시 눌림 상태와 진행 중 요청만 정리한다. 접합 규칙은 컴포넌트가 처리한다.
 	void CancelHeldInteractionInput();
 
+	UFUNCTION(BlueprintPure)
 	ECurrentPlayerState GetState() { return CharacterState; }
 
 protected:
@@ -235,4 +251,7 @@ protected:
 	
 	UFUNCTION(Server, Reliable)
 	void Server_SetSprint(bool Temp);
+
+	UFUNCTION(Server, Reliable)
+	void Server_GetAnimSpeed(float Temp);
 };
