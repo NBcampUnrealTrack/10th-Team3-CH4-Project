@@ -14,6 +14,7 @@
 
 #include "SOInventory/SOInventoryComponent.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
+#include "Player/Component/SOExtendHandComponent.h"
 #include "Player/Component/SOBondGunComponent.h"
 #include "Player/Component/SONailGunComponent.h"
 #include "UI/SOHUDWidget.h"
@@ -56,6 +57,7 @@ ASOPlayerCharacter::ASOPlayerCharacter()
 	HoldingPipeComp = CreateDefaultSubobject<USOHoldingPipeComponent>(TEXT("HoldingPipeComponent"));
 	InventoryComp = CreateDefaultSubobject<USOInventoryComponent>(TEXT("InventoryComponent"));
 	MaterialInteractionComp = CreateDefaultSubobject<USOMaterialInteractionComponent>(TEXT("MaterialInteractionComponent"));
+	ExtendHandComponent = CreateDefaultSubobject<USOExtendHandComponent>(TEXT("ExtendHandComponent"));
 
 	// 자재 운반 기준점. SOMaterial.cpp의 GrabPointTag("GrabPoint")와 태그 이름이 같아야 한다.
 	// 캡슐(루트)에 붙여 캐릭터 회전만 따라가고, 카메라 상하 회전에는 영향을 받지 않게 한다.
@@ -192,7 +194,15 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	EIC->BindAction(RunAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleRunInput);
 
 	EIC->BindAction(ActionAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleActionInput);
+	// 좌클릭을 뗄 때: 본드 분사 중지, 받치기 끝내기 등 (병합 때 빠졌던 바인딩 복구)
 	EIC->BindAction(ActionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleStopActionInput);
+
+	// 우클릭: 판자를 들고 있으면 판자 회전(CarryRotateAction), 아니면 손잡아주기(RightActionAction)
+	if (RightActionAction)
+	{
+		EIC->BindAction(RightActionAction, ETriggerEvent::Triggered, this, &ASOPlayerCharacter::HandleRightActionInput);
+		EIC->BindAction(RightActionAction, ETriggerEvent::Completed, this, &ASOPlayerCharacter::HandleRightActionInput);
+	}
 
 	EIC->BindAction(PickupAction, ETriggerEvent::Started, this, &ASOPlayerCharacter::HandlePickupInput);
 
@@ -246,6 +256,37 @@ void ASOPlayerCharacter::Landed(const FHitResult& Hit)
 void ASOPlayerCharacter::SetState(ECurrentPlayerState Temp)
 {
 	CharacterState = Temp;
+}
+
+void ASOPlayerCharacter::CancelHeldInteractionInput()
+{
+	// 눌린 채로 남은 입력을 모두 뗀 것으로 처리한다 (본드 분사·받치기·해체·판자 회전·접합)
+	if (bBondSprayHeld && BondGunComp)
+	{
+		BondGunComp->RequestSpray(false);
+	}
+	bBondSprayHeld = false;
+	bItemUseHeld = false;
+	bNailFireHeld = false;
+
+	if (MaterialInteractionComp)
+	{
+		if (bSupportHeld)
+		{
+			MaterialInteractionComp->RequestSetSupportHeld(false);
+		}
+		if (bDismantleHeld)
+		{
+			MaterialInteractionComp->RequestCancelDismantle();
+		}
+		MaterialInteractionComp->RequestCancelJoin();
+	}
+	bSupportHeld = false;
+	bDismantleHeld = false;
+
+	bCarryRotateHeld = false;
+	GetWorldTimerManager().ClearTimer(CarryRotateSyncTimer);
+	SetCarryRotateMappingActive(false);
 }
 
 void ASOPlayerCharacter::HandleMoveInput(const FInputActionValue& InValue)
@@ -382,6 +423,7 @@ void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 			SOPS->SetbIsClimb(false);
 			SOPS->StartRegenStamina();
+			HoldingPipeComp->ExitPipe();
 			SetState(ECurrentPlayerState::Idle);
 		}
 		else
@@ -414,7 +456,7 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 		{
 			if (GetCharacterMovement())
 			{
-				GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
+				SetSprint(true);
 				SetState(ECurrentPlayerState::Run);
 				PS->StartDrain(20.0f);
 			}
@@ -423,7 +465,7 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 		{
 			if (GetCharacterMovement())
 			{
-				GetCharacterMovement()->MaxWalkSpeed = NormalSpeed;
+				SetSprint(false);
 				SetState(ECurrentPlayerState::Wake);
 				PS->StartRegenStamina();
 			}
@@ -530,6 +572,24 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 		{
 			return;
 		}
+	}
+}
+
+void ASOPlayerCharacter::HandleRightActionInput(const FInputActionValue& InValue)
+{
+	if (InValue.Get<bool>())
+	{
+		// 우클릭은 판자를 들고(받치고) 있을 때 판자 회전에 쓰인다. 그때는 손잡아주기를 하지 않는다
+		if (MaterialInteractionComp &&
+			(MaterialInteractionComp->GetCarriedMaterial() || MaterialInteractionComp->IsSupporting()))
+		{
+			return;
+		}
+		ExtendHandComponent->TryPlayerGrab();
+	}
+	else
+	{
+		ExtendHandComponent->SetbIsGrabbing(true);
 	}
 }
 
@@ -863,6 +923,23 @@ void ASOPlayerCharacter::Server_DoLauch_Implementation(FVector Velocity)
 	LaunchCharacter(Velocity, false, true);
 }
 
+void ASOPlayerCharacter::SetSprint(bool Temp)
+{
+	ApplySprint(Temp);
 
+	if (!HasAuthority())
+	{
+		Server_SetSprint(Temp);
+	}
+}
 
+void ASOPlayerCharacter::ApplySprint(bool Temp)
+{
+	GetCharacterMovement()->MaxWalkSpeed = Temp ? RunSpeed : NormalSpeed;
+}
+
+void ASOPlayerCharacter::Server_SetSprint_Implementation(bool Temp)
+{
+	ApplySprint(Temp);
+}
 

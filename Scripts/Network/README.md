@@ -166,3 +166,9 @@ Steam 두 PC 확인 항목: 양방향 V키/음성 감지, 작은 목소리에서
 - A→B, B→A 각각 V 누름/해제 시 송수신과 중단 확인, 호스트 교체, 방 나가기/재참가, 창 포커스 전환 시 송신 중단 여부를 확인한다.
 - 빌드 성공/키 입력 연결/HUD 안내는 실제 음성 송수신 성공을 뜻하지 않는다. -nosteam/-nosound/NullRHI 연결 runner는 Steam VoIP 검증이 아니다.
 - 상대 음소거 및 발화 표시 UI는 후속 범위. BP에서는 Mute Remote Talker / Un Mute Remote Talker / Is Local Player Talking / Is Remote Player Talking 노드를 사용할 수 있다. 원격 대상은 실제 UniqueNetId를 사용한다.
+
+## 인벤토리·자재 통합 시험 안내
+
+2026-11-11 병합 이후 전체 플레이 시연은 **협동 전체 플레이 테스트 (2인)** → `L_CoopShowcase`를 사용한다. 기존 등반 맵을 기반으로 보급·자재·환경·옥상 클리어·실패·재도전을 연결했다. [전체 진행 안내](COOP_SHOWCASE.md), `Test-CoopShowcase.ps1`을 기준으로 검증한다. 아래 기존 접합 시험의 자동 완료·키·비용 가정은 병합 전 기준이므로 새 동작의 성공 근거로 사용하지 않는다.
+
+기존 L_TestPlayer/Mock 시험과 별도로 `L_NetworkGameplay`를 추가했다. Steam 메뉴의 **인벤토리·접합 테스트 방 만들기 (2인)**로 진입한다. 키, 배치, 수량/잠금 판정, 두 PC 절차는 [GAMEPLAY_CHECKLIST.md](GAMEPLAY_CHECKLIST.md)를 따른다. 자동 진단은 `Test-GameplayNetwork.ps1`이며 Steam 실접속·렌더링·키 입력 시험과 구분한다.

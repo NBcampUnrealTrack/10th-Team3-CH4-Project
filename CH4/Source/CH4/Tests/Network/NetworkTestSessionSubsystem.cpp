@@ -105,13 +105,15 @@ bool UNetworkTestSessionSubsystem::PrepareOperation()
 	return true;
 }
 
-void UNetworkTestSessionSubsystem::HostSession()
+void UNetworkTestSessionSubsystem::HostSession(bool bGameplayTest, bool bShowcase)
 {
 	if (!PrepareOperation())
 	{
 		return;
 	}
 	Results.Reset();
+	bHostGameplayTest = bGameplayTest;
+	bHostShowcase = bShowcase;
 	FOnlineSessionSettings Settings;
 	Settings.NumPublicConnections = 2;
 	Settings.bIsLANMatch = false;
@@ -157,7 +159,9 @@ void UNetworkTestSessionSubsystem::OnStarted(FName SessionName, bool bSuccess)
 		return;
 	}
 	SetStatus(TEXT("방 생성 완료. 테스트 맵으로 이동 중..."), true);
-	UGameplayStatics::OpenLevel(this, TestMap, true, TEXT("listen"));
+	const FName Destination = bHostShowcase ? FName(TEXT("/Game/Stick_On/TestMaps/Network/L_CoopShowcase"))
+		: bHostGameplayTest ? FName(TEXT("/Game/Project/Tests/Network/L_NetworkGameplay")) : TestMap;
+	UGameplayStatics::OpenLevel(this, Destination, true, TEXT("listen"));
 }
 
 void UNetworkTestSessionSubsystem::FindSessions()

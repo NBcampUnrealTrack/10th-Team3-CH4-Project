@@ -48,6 +48,7 @@ class UInputAction;
 class UInputMappingContext;
 class USOInventoryComponent;
 class USOMaterialInteractionComponent;
+class USOExtendHandComponent;
 class USOBondGunComponent;
 class USONailGunComponent;
 
@@ -87,6 +88,8 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USOMaterialInteractionComponent> MaterialInteractionComp;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USOExtendHandComponent> ExtendHandComponent;
 	// 판자 등 자재를 들 때 기준이 되는 "손 위치".
 	// ASOMaterial이 캐릭터에서 Component Tag가 "GrabPoint"인 SceneComponent를 찾아 운반 위치를 계산하므로,
 	// 이 컴포넌트(또는 같은 태그를 가진 다른 컴포넌트)가 없으면 판자를 잡아도 들어 올리지 못한다.
@@ -131,6 +134,9 @@ protected:
 public:
 	void SetState(ECurrentPlayerState Temp);
 
+	// 입력 차단 시 눌림 상태와 진행 중 요청만 정리한다. 접합 규칙은 컴포넌트가 처리한다.
+	void CancelHeldInteractionInput();
+
 	ECurrentPlayerState GetState() { return CharacterState; }
 
 protected:
@@ -156,6 +162,9 @@ protected:
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> ActionAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> RightActionAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> PickupAction;
@@ -229,6 +238,8 @@ protected:
 	void HandleStopRunInput(const FInputActionValue& InValue);
 
 	void HandleActionInput(const FInputActionValue& InValue);
+
+	void HandleRightActionInput(const FInputActionValue& InValue);
 
 	void HandleStopActionInput(const FInputActionValue& InValue);
 
@@ -325,6 +336,13 @@ protected:
 	bool IsPipeInFront();
 
 
+	void SetSprint(bool Temp);
+
+	void ApplySprint(bool Temp);
+
 	UFUNCTION(Server, Reliable)
 	void Server_DoLauch(FVector Velocity);
+	
+	UFUNCTION(Server, Reliable)
+	void Server_SetSprint(bool Temp);
 };
