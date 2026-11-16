@@ -269,6 +269,11 @@ void ASOPlayerCharacter::CancelHeldInteractionInput()
 	bItemUseHeld = false;
 	bNailFireHeld = false;
 
+	if (ExtendHandComponent)
+	{
+		ExtendHandComponent->SetPullHeld(false);
+	}
+
 	if (MaterialInteractionComp)
 	{
 		if (bSupportHeld)
@@ -577,19 +582,27 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 
 void ASOPlayerCharacter::HandleRightActionInput(const FInputActionValue& InValue)
 {
+	if (!ExtendHandComponent)
+	{
+		return;
+	}
+
 	if (InValue.Get<bool>())
 	{
-		// 우클릭은 판자를 들고(받치고) 있을 때 판자 회전에 쓰인다. 그때는 손잡아주기를 하지 않는다
-		if (MaterialInteractionComp &&
-			(MaterialInteractionComp->GetCarriedMaterial() || MaterialInteractionComp->IsSupporting()))
+		// 손잡아주기는 빈손(키 1)일 때만. 판자를 들고(받치고) 있으면 우클릭은 판자 회전이다
+		const bool bHandBusy = MaterialInteractionComp &&
+			(MaterialInteractionComp->GetCarriedMaterial() || MaterialInteractionComp->IsSupporting());
+		if (HandSlot != ESOHandSlot::Empty || bHandBusy)
 		{
+			ExtendHandComponent->SetPullHeld(false);
 			return;
 		}
-		ExtendHandComponent->TryPlayerGrab();
+		// 서로 바라보며 둘 다 누르고 있으면 서버가 아래 플레이어를 위로 끌어올린다
+		ExtendHandComponent->SetPullHeld(true);
 	}
 	else
 	{
-		ExtendHandComponent->SetbIsGrabbing(true);
+		ExtendHandComponent->SetPullHeld(false);
 	}
 }
 
@@ -846,6 +859,12 @@ void ASOPlayerCharacter::SelectHandSlot(ESOHandSlot NewSlot)
 	if (bTool && MaterialInteractionComp && MaterialInteractionComp->GetCarriedMaterial())
 	{
 		MaterialInteractionComp->RequestRelease();
+	}
+
+	// 빈손이 아니게 되면 손잡아주기를 푼다
+	if (NewSlot != ESOHandSlot::Empty && ExtendHandComponent)
+	{
+		ExtendHandComponent->SetPullHeld(false);
 	}
 
 	// 본드건에서 다른 걸로 바꾸면 분사 중지
