@@ -54,6 +54,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "SO|UI")
 	void ClosePauseMenu();
 
+	// Tab: 내 배낭 패널 (배낭 슬롯은 이걸 열었을 때만 보이고 다룰 수 있다)
+	UFUNCTION(BlueprintPure, Category = "SO|UI")
+	bool IsBackpackPanelOpen() const;
+
+	UFUNCTION(BlueprintCallable, Category = "SO|UI")
+	void ToggleBackpackPanel();
+
+	// 배낭 패널이 열려 있으면 게임+UI(커서 보임), 아니면 게임 전용으로 입력 모드를 맞춘다
+	void ApplyGameInputMode();
+
+	// E: 팀원 배낭이 열려 있으면 닫고, 아니면 바라보는 방향 가까이 있는 팀원의 배낭을 연다.
+	// 무언가 처리했으면 true (캐릭터는 이후 E 동작을 하지 않는다)
+	bool TryToggleTeammateBackpack();
+
+	// 팀원 배낭을 열 때 그 팀원이 화면 중앙에서 이 각도(도) 안에 있어야 한다
+	UPROPERTY(EditDefaultsOnly, Category = "SO|UI")
+	float TeammateBackpackAimAngle = 35.f;
+
 	virtual void SetPawn(APawn* InPawn) override;
 	virtual void ReceivedPlayer() override;
 

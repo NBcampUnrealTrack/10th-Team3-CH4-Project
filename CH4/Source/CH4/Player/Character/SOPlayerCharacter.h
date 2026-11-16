@@ -3,19 +3,31 @@
 //
 // [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
 //   - GrabPointComp ("GrabPoint" 태그) : 판자 운반 기준점. 없으면 판자를 들어 올리지 못함
-//   - BondGunComp : 본드건(폼건)
-//   - 입력 : SupportAction(R), CarryRotateAction(Left Alt), CarryDistanceAction(휠), EquipSlotActions(1, 2)
+//   - BondGunComp : 본드건(폼건) / NailGunComp : 네일건
+//   - 입력 : CarryRotateAction(우클릭), CarryYawAction(우클릭+Q/E), CarryDistanceAction(휠), EquipSlotActions(1~5),
+//            DropAction(G), BackpackAction(Tab)
 //
-// [키 배치]
-//   E          : 판자 잡기 ↔ 놓기 / 지지 중이면 길게 눌러 접합
-//   R          : 들고 있는 판자 지지 ↔ 다시 들기
-//   Alt+마우스 : 판자 반대쪽 끝 기울이기 (놓을 때까지 유지)
+// [키 배치] (2026-11-12 개편. 액션↔키 연결은 IMC_PlayerController)
+//   1          : 빈손
+//   2          : 본드건 (판자를 들고 있으면 판자를 놓고 꺼냄)
+//   3          : 네일건 (판자를 들고 있으면 판자를 놓고 꺼냄)
+//   4, 5       : 인벤토리 슬롯 0, 1의 아이템을 손에 듦. 배낭 안 아이템은 바로 고를 수 없음
+//                (같은 키를 다시 누르면 빈손)
+//   좌클릭     : 손 슬롯에 따라 - 빈손: 등반 / 본드건: 폼 분사 / 네일건: 못 한 발
+//                / 본드·못 아이템: 본드건·네일건 탄창 충전
+//                판자를 들고 있으면 길게 눌러 그 자리에 받치기 (떼면 다시 듦. so.SupportToggle 1이면 토글)
+//   (고정)     팀원이 들고 대고 있는 판자에도 본드·못으로 고정할 수 있다 (고정되면 그 사람 손에서 빠짐)
+//   E          : 상호작용 - 판자 잡기 ↔ 놓기 → 고정된 판자면 길게 눌러 해체(2초, 떼면 취소)
+//                → 앞에 배낭 멘 팀원이 있으면 그 배낭 열기/닫기 → 아니면 아이템 줍기·배낭 메기
+//                해체: 접합이 모두 풀리고 판자가 75%로 짧아져 떨어진다. 2번 해체된 판자를 또 해체하면 부서진다
+//   우클릭     : 들고 있는 판자 - 마우스 위아래로 기울이기 (IA_CarryRotate), Q/E로 좌우 돌리기 (IA_CarryYaw)
 //   휠         : 판자를 멀리/가까이
-//   1, 2       : 본드가 든 슬롯이면 본드건 장착/해제
-//   좌클릭     : 본드건을 들었으면 폼 분사, 아니면 기존 등반 동작
+//   G          : 손에 든 4·5번 아이템 버리기 (본드건·네일건은 못 버림)
+//   Tab        : 내 배낭 패널 열기/닫기 (배낭 슬롯은 열었을 때만 보임, 커서 표시)
+//   등반(파이프·턱 잡기)은 빈손일 때만 된다
 //
 // [연결된 곳]
-//   USOMaterialInteractionComponent, USOBondGunComponent, USOInventoryComponent
+//   USOMaterialInteractionComponent, USOBondGunComponent, USONailGunComponent, USOInventoryComponent
 //
 // [에디터에서 조절]
 //   BP_SOPlayerCharacter > Class Defaults > Character | Input (액션 지정, 휠 한 칸 거리, 기울기 반전)
@@ -38,6 +50,18 @@ class USOInventoryComponent;
 class USOMaterialInteractionComponent;
 class USOExtendHandComponent;
 class USOBondGunComponent;
+class USONailGunComponent;
+
+// 지금 손에 든 것. 키 1~5와 1:1 (EquipSlotActions 배열 순서)
+UENUM(BlueprintType)
+enum class ESOHandSlot : uint8
+{
+	Empty		UMETA(DisplayName = "빈손"),		// 키 1
+	BondGun		UMETA(DisplayName = "본드건"),		// 키 2
+	NailGun		UMETA(DisplayName = "네일건"),		// 키 3
+	Item0		UMETA(DisplayName = "슬롯 1 아이템"),	// 키 4 (인벤토리 슬롯 0)
+	Item1		UMETA(DisplayName = "슬롯 2 아이템"),	// 키 5 (인벤토리 슬롯 1)
+};
 
 UCLASS()
 class CH4_API ASOPlayerCharacter : public ACharacter
@@ -74,9 +98,15 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USceneComponent> GrabPointComp;
 
-	// 본드건: 슬롯 키로 장착, 좌클릭 길게로 판자 끝과 벽·땅 사이에 본드를 뿌려 접합
+	// 본드건: 기본 장비(키 2). 좌클릭 길게로 판자와 벽·땅 사이에 폼을 뿌려 접합.
+	// 인벤토리의 "본드" 아이템은 본드건이 아니라 충전용 (4·5로 들고 좌클릭하면 탄창 충전)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USOBondGunComponent> BondGunComp;
+
+	// 네일건: 기본 장비(키 3). 좌클릭 한 발로 판자를 뒤의 벽·바닥에 즉시 고정 (내구도 없음).
+	// 인벤토리의 "못" 아이템은 충전용 (4·5로 들고 좌클릭하면 탄창 충전)
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Character | Component", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USONailGunComponent> NailGunComp;
 #pragma endregion
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Character | State")
@@ -158,16 +188,12 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> InventoryAction;
 
-	// E: 판자 잡기/놓기 토글. 지지 중이거나 잡을 판자가 없으면 길게 눌러 접합
+	// E: 상호작용 (판자 잡기/놓기, 받치는 중이면 손 놓기, 고정된 판자 길게 눌러 해체, 팀원 배낭, 줍기)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> InteractionAction;
 
-	// R: 들고 있는 판자를 지지(고정) ↔ 지지 해제 후 다시 들기 (IA_Support, Boolean)
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
-	TObjectPtr<UInputAction> SupportAction;
-
-	// Left Alt 누르는 동안: 마우스 위아래가 카메라 대신 들고 있는 판자를 기울임 (IA_CarryRotate, Boolean)
-	// 마우스를 위로 올리면 캐릭터 기준 반대쪽 끝이 올라간다. 좌우 회전은 하지 않는다.
+	// 우클릭 누르는 동안: 마우스 위아래가 카메라 대신 들고 있는 판자를 기울임 (IA_CarryRotate, Boolean)
+	// 마우스를 위로 올리면 캐릭터 기준 반대쪽 끝이 올라간다. 좌우 회전은 Q/E (CarryYawAction).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> CarryRotateAction;
 
@@ -175,18 +201,43 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TObjectPtr<UInputAction> CarryDistanceAction;
 
+	// 우클릭 + Q/E: 들고 있는 판자를 좌우로 돌림 (IA_CarryYaw, Axis1D. Q = -1 왼쪽, E = +1 오른쪽)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> CarryYawAction;
+
+	// 우클릭을 누르고 판자를 들고 있는 동안만 켜는 매핑 (IMC_CarryRotate). 이때 E는 상호작용 대신 회전으로 쓰인다
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<class UInputMappingContext> CarryRotateMappingContext;
+
+	// Q/E 좌우 회전 빠르기 (도/초)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input", meta = (ClampMin = "1.0"))
+	float CarryYawSpeed = 90.f;
+
 	// 휠 한 칸당 거리 변화(cm). 휠을 위로 굴리면 멀어진다 (음수로 두면 반대)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	float CarryDistanceStep = 15.f;
 
-	// Alt 기울이기 방향이 반대로 느껴지면 켠다
+	// 우클릭 기울이기 방향이 반대로 느껴지면 켠다
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	bool bInvertCarryPitch = false;
 
-	// 슬롯 선택 키. 배열 순서 = 내 인벤토리 슬롯 번호 (0번 = 키 1, 1번 = 키 2)
-	// 접합 아이템(본드)이 든 슬롯을 고르면 본드건 장착, 같은 키를 다시 누르면 해제
+	// 손 슬롯 키. 배열 순서 = ESOHandSlot 순서
+	// [0] IA_EquipSlot1(1 빈손) [1] IA_EquipSlot2(2 본드건) [2] IA_EquipSlot3(3 네일건)
+	// [3] IA_EquipSlot4(4 슬롯 0 아이템) [4] IA_EquipSlot5(5 슬롯 1 아이템)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
 	TArray<TObjectPtr<UInputAction>> EquipSlotActions;
+
+	// G: 손에 든 4·5번 아이템 버리기 (IA_Drop)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> DropAction;
+
+	// Tab: 내 배낭 패널 열기/닫기 (IA_Backpack)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Input")
+	TObjectPtr<UInputAction> BackpackAction;
+
+	// 판자를 손으로 잡고(지지) 있는 동안 초당 깎이는 스태미나. 0이 되면 자동으로 놓친다 (최대 100 기준 8이면 약 12초)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character | Support")
+	float SupportStaminaDrainPerSec = 8.f;
 #pragma endregion
 
 protected:
@@ -214,23 +265,82 @@ protected:
 	
 	void HandleInteractionInput(const FInputActionValue& InValue);
 
-	void HandleSupportInput(const FInputActionValue& InValue);
-
 	void HandleCarryRotateInput(const FInputActionValue& InValue);
 
 	void HandleCarryDistanceInput(const FInputActionValue& InValue);
 
-	void HandleEquipSlotInput(int32 SlotIndex);
+	void HandleCarryYawInput(const FInputActionValue& InValue);
+
+	// 우클릭 회전 중 Q/E 매핑 켜기/끄기 (소유 클라이언트)
+	void SetCarryRotateMappingActive(bool bActive);
+
+	// 우클릭을 누르고 있고 판자를 들고 있으면 Q/E 매핑을 켜고, 아니면 끈다
+	void SyncCarryRotateMapping();
+
+	FTimerHandle CarryRotateSyncTimer;
+
+	// 키 1~5. KeyIndex = EquipSlotActions 배열 번호 = ESOHandSlot 값
+	void HandleEquipSlotInput(int32 KeyIndex);
+
+	void HandleDropInput(const FInputActionValue& InValue);
+
+	void HandleBackpackInput(const FInputActionValue& InValue);
+
+public:
+	// 지금 손에 든 것 (소유 클라이언트 기준). HUD 등에서 읽는다
+	UFUNCTION(BlueprintPure, Category = "Character | Hand")
+	ESOHandSlot GetHandSlot() const { return HandSlot; }
+
+	// 우클릭(판자 회전 키)을 누르고 있는지 (소유 클라이언트). HUD 조작 힌트가 읽는다
+	bool IsCarryRotateHeld() const { return bCarryRotateHeld; }
+
+	// 손 슬롯 바꾸기 (소유 클라이언트). 본드건 장착/해제, 판자 놓기를 함께 처리한다
+	void SelectHandSlot(ESOHandSlot NewSlot);
+
+protected:
+	// 손 슬롯이 아이템(4, 5)이면 그 인벤토리 슬롯 번호, 아니면 INDEX_NONE
+	static int32 HandSlotToInventoryIndex(ESOHandSlot InSlot);
+
+	// 손에 든 아이템 사용 (좌클릭). 본드 아이템이면 본드건 탄창 충전
+	void UseHeldItem();
+
+	// 손으로 지지(판자를 든 채 좌클릭 길게). 지지 시작/종료 알림 (USOMaterialInteractionComponent::OnSupportChanged).
+	// 소유 클라이언트에서 스태미나 소모를 켜고 끄며, 지지 중에는 이동·점프를 막는다
+	UFUNCTION()
+	void HandleSupportChanged(bool bIsSupporting);
+
+	// 지지 중 0.1초마다: 스태미나 소모 유지, 0이면 자동으로 손을 놓는다
+	void CheckSupportStamina();
+
+	bool IsSupportingMaterial() const;
 
 private:
+	FTimerHandle SupportStaminaTimer;
+
+	// 판자를 든 채 좌클릭을 누르고 있는지 (떼면 받치기를 끝낸다)
+	bool bSupportHeld = false;
+
+	// 지금 손에 든 것 (소유 클라이언트가 관리. 서버가 알아야 하는 본드건 장착은 BondGunComp가 복제)
+	ESOHandSlot HandSlot = ESOHandSlot::Empty;
+
 	// 본드건으로 좌클릭을 누르고 있는지 (뗄 때 분사 중지를 보내기 위해)
 	bool bBondSprayHeld = false;
 
-	// 이번 E 입력이 접합을 시작했는지. 뗄 때 접합 완료/취소를 보낼지 판단한다.
-	bool bInteractionStartedJoin = false;
+	// 아이템을 든 채 좌클릭을 누르고 있는지 (한 번 누를 때 한 번만 사용)
+	bool bItemUseHeld = false;
 
-	// Alt(회전 키)를 누르고 있는지. HandleLookInput이 카메라 대신 판자 회전으로 보낸다.
+	// 네일건으로 좌클릭을 누르고 있는지 (한 번 누를 때 한 발)
+	bool bNailFireHeld = false;
+
+	// 이번 E 입력이 해체를 시작했는지 (떼면 취소 요청)
+	bool bDismantleHeld = false;
+
+
+	// 우클릭(회전 키)을 누르고 있는지. HandleLookInput이 카메라 대신 판자 기울이기로 보낸다.
 	bool bCarryRotateHeld = false;
+
+	// IMC_CarryRotate를 켜 두었는지
+	bool bCarryRotateMappingActive = false;
 #pragma endregion
 protected:
 	void HoldingObj();

@@ -3,7 +3,7 @@
 //
 // [통합 작업(integration/2026-11-11)에서 추가·변경된 부분]
 //   - 물리 끌기 운반 (#pragma region PhysicsDrag) : 운반 중에도 물리를 유지하고 잡은 지점만 손 앞으로 당김
-//       · 휠 거리(AdjustCarryDistance), 카메라 yaw 따라가기, Alt 기울기 유지(RotateCarryTarget)
+//       · 휠 거리(AdjustCarryDistance), 카메라 yaw 따라가기, 우클릭 기울기·Q/E 돌리기 유지(RotateCarryTarget)
 //   - End 소켓이 없는 메시도 판자 끝을 계산 (GetEndLocation)
 //   - 관대한 접촉 판정 (IsStaticJointFaceInContact, Joint|Contact 값)
 //   - 두 번째 끝 접합 허용(Joined), 폼 고정(TryCommitFoamJoint / CanJoinToSurface / CanAcceptJoint)
@@ -25,6 +25,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Templates/Function.h"
+#include "Engine/NetSerialization.h"
 #include "SOMaterial.generated.h"
 
 class ACharacter;
@@ -44,7 +45,7 @@ enum class EMaterialState : uint8
 	Carried,
 	Supported,
 	Joined,
-	Cantilever,
+	Cantilever, 
 	PendingRelease
 };
 
@@ -113,6 +114,11 @@ struct FSOJointRecord
 	UPROPERTY(BlueprintReadOnly, Category = "Joint")
 	bool bUnbreakable = false;
 
+	// 판자 안에서 접합마다 다른 번호. 못 머리(FSONailMark)가 어느 접합에 속하는지 가리킨다
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	int32 JointId = 0;
+
+	// 붙은 대상: 벽·바닥(정적) 또는 이미 고정된 다른 판자의 메시 (서버 전용)
 	UPROPERTY(NotReplicated)
 	TWeakObjectPtr<UPrimitiveComponent> AttachedTo;
 
@@ -121,6 +127,24 @@ struct FSOJointRecord
 
 	UPROPERTY(NotReplicated)
 	FVector FaceNormal = FVector::ZeroVector;
+};
+
+// 판자에 박힌 못 하나의 머리 위치 (판자 기준 좌표). 모두에게 복제해서 못 머리를 그린다
+USTRUCT()
+struct FSONailMark
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FVector_NetQuantize10 LocalPosition = FVector::ZeroVector;
+
+	// 못이 들어간 면의 바깥 방향 (판자 기준, 스케일 제외)
+	UPROPERTY()
+	FVector_NetQuantizeNormal LocalNormal = FVector::UpVector;
+
+	// 이 못이 만든 접합 (FSOJointRecord::JointId). 그 접합이 사라지면 못 머리도 지운다
+	UPROPERTY()
+	int32 JointId = 0;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnJointsChanged);
@@ -172,6 +196,43 @@ public:
 
 	// 판자가 지금 접합을 더 받을 수 있는 상태인지
 	bool CanAcceptJoint() const;
+
+	// ── 해체 (E 길게) ──
+	// 고정된(Cantilever/Joined) 판자인지. 클라이언트도 복제된 상태로 판단할 수 있다
+	bool IsDismantleTarget() const;
+
+	// 지금 해체할 수 있는지: 고정된 판자면 된다 (위에 사람이 있어도 해체되고, 그 사람은 같이 떨어진다)
+	bool CanDismantle() const { return IsDismantleTarget(); }
+
+	// (서버) 접합을 모두 풀고 판자를 긴 축 방향으로 ShortenRatio만큼 줄여 Free로 떨어뜨린다.
+	// 이미 MaxShortenCount번 해체한 판자면 파손(제거)한다
+	void Dismantle();
+
+	// 지금까지 해체된 횟수
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	int32 GetDismantleCount() const { return DismantleCount; }
+
+	// 다음 해체에서 부서지는지 (HUD 안내용)
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	bool WillBreakOnDismantle() const { return DismantleCount >= MaxShortenCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Material|Dismantle")
+	int32 GetMaxShortenCount() const { return MaxShortenCount; }
+
+	// (서버) 방금 만든 접합에 속하는 못 머리를 남긴다 (못이 들어간 자리. 다른 판자 표면 위일 수도 있음).
+	// 그 접합이 사라지면 못 머리도 지워진다
+	void AddNailMark(const FVector& WorldPoint, const FVector& WorldNormal);
+
+	// ── 판자끼리 고정 ──
+	// 다른 판자를 붙일 수 있는 받침인지: 벽·바닥이나 다른 판자에 고정된 상태
+	bool IsFixedAnchor() const { return IsDismantleTarget() && Joints.Num() > 0; }
+
+	// (서버) Removed 판자가 없어지면 벽·바닥까지 접합이 이어지지 않게 되는 고정 판자들 (Removed 제외)
+	static TArray<ASOMaterial*> ComputeCollapse(UWorld* World, const ASOMaterial* Removed);
+
+	// (서버) Removed 판자가 사라진 뒤 구조를 다시 검사한다: 끊긴 접합은 지우고,
+	// 벽·바닥까지 이어지지 않는 판자는 떨어뜨린다 (폼·못 머리도 정리)
+	static void RevalidateStructures(UWorld* World, const ASOMaterial* Removed);
 
 	UStaticMeshComponent* GetMeshComponent() const { return MeshComponent; }
 
@@ -231,6 +292,71 @@ private:
 	// 닿은 면의 기울기 허용. 조준한 면 방향과 이 값 이상 비슷하면 같은 면으로 본다 (0.7 ≈ 45도, 이전 0.98 ≈ 11도)
 	UPROPERTY(EditDefaultsOnly, Category = "Joint|Contact", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float JoinNormalDotMin = 0.7f;
+
+	// ── 해체 ──
+	// 해체할 때마다 긴 축 길이에 곱하는 비율 (0.75 = 25% 짧아짐)
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Dismantle", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float ShortenRatio = 0.75f;
+
+	// 짧아지며 해체되는 최대 횟수. 이만큼 해체된 판자를 또 해체하면 부서진다
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Dismantle", meta = (ClampMin = "0"))
+	int32 MaxShortenCount = 2;
+
+	UPROPERTY(Replicated)
+	uint8 DismantleCount = 0;
+
+	// 해체로 바뀐 스케일. 위치 복제를 끈 액터라 스케일을 따로 복제한다 (0이면 바뀐 적 없음)
+	UPROPERTY(ReplicatedUsing = OnRep_PieceScale)
+	FVector_NetQuantize100 PieceScale = FVector::ZeroVector;
+
+	UFUNCTION()
+	void OnRep_PieceScale();
+
+	// ── 박힌 못 표시 ──
+	UPROPERTY(ReplicatedUsing = OnRep_NailMarks)
+	TArray<FSONailMark> NailMarks;
+
+	// 못 머리 모양 (기본: 엔진 원통을 납작하게) / 머티리얼 (기본: /Game/Stick_On/Tools/NailGun/M_NailMetal)
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Visual")
+	TObjectPtr<UStaticMesh> NailHeadMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Visual")
+	TObjectPtr<UMaterialInterface> NailHeadMaterial;
+
+	// 엔진 원통(지름·높이 100cm) 기준 스케일. 0.025 = 지름 2.5cm, Z 0.006 = 두께 0.6cm
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Visual")
+	FVector NailHeadScale = FVector(0.025, 0.025, 0.006);
+
+	// 판자에 붙어 움직이는 못 머리 인스턴스. 판자 스케일은 따라가지 않는다 (짧아져도 못이 찌그러지지 않게)
+	UPROPERTY(Transient)
+	TObjectPtr<class UInstancedStaticMeshComponent> NailHeadInstances;
+
+	UFUNCTION()
+	void OnRep_NailMarks();
+
+	void RefreshNailHeads();
+
+	// 없어진 접합에 속한 못 머리를 지운다
+	void PruneNailMarks();
+
+	// 다음에 쓸 접합 번호 (서버)
+	int32 NextJointId = 1;
+
+	// 받침이 사라져 떨어진다 (서버): 접합·못 머리·폼을 지우고 그 자리에서 물리를 켠다.
+	// 같이 떨어지는 판자끼리 겹쳐 튕기지 않게 잠깐 판자끼리 충돌을 끈다
+	void CollapseFromStructure();
+	void RestorePlankCollision();
+	FTimerHandle CollapseCollisionTimer;
+
+	// 판자끼리 충돌을 끄는 시간(초)
+	UPROPERTY(EditDefaultsOnly, Category = "Joint|Collapse", meta = (ClampMin = "0.0"))
+	float CollapseNoCollideTime = 0.3f;
+
+	// 판자 가운데를 유지한 채 긴 축만 ShortenRatio만큼 줄인다 (서버)
+	void ShortenAlongLongAxis();
+
+	// 해체 직후 판자를 반드시 Free(물리)로 놓는다. 겹치면 PushDirection으로 조금씩 밀어 빈 자리를 찾는다 (서버)
+	void ReleaseAfterDismantle(const FVector& PushDirection);
 
 	UFUNCTION()
 	void OnRep_Joints();
@@ -326,7 +452,7 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float MaxCarryDistance = 220.f;
 
-	// (물리 끌기 아닐 때만 사용) Alt 회전 입력 후 이 시간(초) 동안만 목표 각도로 비틀어 준다
+	// (물리 끌기 아닐 때만 사용) 우클릭 회전 입력 후 이 시간(초) 동안만 목표 각도로 비틀어 준다
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float RotateHoldTime = 0.3f;
 
@@ -334,8 +460,8 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float RotateStiffness = 60.f;
 
-	// ── Alt 기울기 유지 ──
-	// Alt로 한 번 기울이면 그 각도(반대쪽 끝의 높이 각도)를 놓을 때까지 유지한다.
+	// ── 우클릭 기울기 유지 ──
+	// 우클릭+마우스로 한 번 기울이면 그 각도(반대쪽 끝의 높이 각도)를 놓을 때까지 유지한다.
 	// 무게 때문에 처지는 만큼은 적분(I) 항이 서서히 보정한다.
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float HoldElevationStiffness = 150.f;
@@ -359,6 +485,61 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (ClampMin = "0.0"))
 	float YawFollowDampingRatio = 1.f;
 
+	// ── 단단히 쥐기 (기본) ──
+	// 판자 전체 자세를 잡는다: 무게중심을 손 앞으로 당기고(중력 상쇄), 세 축 회전을 목표 자세로 맞춘다.
+	// 끄면 예전 방식(잡은 한 점만 당겨 판자가 매달려 흔들림)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag")
+	bool bRigidCarry = true;
+
+	// 판자 가운데를 손 앞에 둔다 (가까운 끝이 손 앞 거리에 오게). 끄면 잡은 지점을 손 앞에 둔다
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry"))
+	bool bHoldAtCenter = true;
+
+	// 집을 때 수평으로 든다. 끄면 집은 순간의 기울기를 유지
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry"))
+	bool bLevelOnGrab = true;
+
+	// 판자를 손 대신 시점(카메라) 앞에 둔다. 판자가 늘 화면 가운데에 있고, 좌우로 돌면 플레이어를 축으로 돈다
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry"))
+	bool bHoldAtViewCenter = true;
+
+	// 좌우로 움직일 때 판자가 관성으로 살짝 돌아가는 최대 각도(도). 0이면 끔
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.0", ClampMax = "45.0"))
+	float CarrySwayYaw = 8.f;
+
+	// 위 각도에 이르는 좌우 속도(cm/s)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "1.0"))
+	float CarrySwaySpeedForMax = 450.f;
+
+	// 흔들림이 따라가는 빠르기 (클수록 즉각적)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.1"))
+	float CarrySwayResponse = 6.f;
+
+	// 목표 자세로 돌리는 세기 (각도 오차 1rad당 각가속도 rad/s²)
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.0"))
+	float RigidRotStiffness = 120.f;
+
+	// 1이면 출렁임 없이 수렴, 크면 더 묵직하게
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "0.0"))
+	float RigidRotDampingRatio = 1.1f;
+
+	// 회전 각가속도 상한 (rad/s²). 벽에 걸렸을 때 판자가 튀지 않게
+	UPROPERTY(EditAnywhere, Category = "Material|Drag", meta = (EditCondition = "bRigidCarry", ClampMin = "1.0"))
+	float MaxRigidAngularAcceleration = 60.f;
+
+	void TickRigidCarry(float DeltaSeconds, ACharacter& Leader, const USceneComponent& Hand);
+	FVector GetLongLocalAxis() const;
+
+	// 잡은 순간 정한 값들 (서버)
+	bool bHasRigidFrame = false;
+	float RigidAxisSign = 1.f;
+	FQuat RigidRollOffset = FQuat::Identity;
+
+	// 지난 Tick의 목표 위치·시점 yaw (목표가 움직이는 속도를 미리 반영해 플레이어가 돌 때 뒤처지지 않게), 지금 흔들림 각도
+	FVector LastRigidTarget = FVector::ZeroVector;
+	float LastRigidAimYaw = 0.f;
+	float CarrySwayCurrent = 0.f;
+
 	bool IsPhysicsCarry() const;
 	// 판자 긴 축의 수평 방향(yaw, 도). 판자가 거의 수직이면 false
 	bool GetCarryHeadingYaw(float& OutYawDegrees) const;
@@ -375,7 +556,7 @@ private:
 	float CarryYawOffset = 0.f;
 	bool bHasCarryYawOffset = false;
 
-	// Alt로 정한 기울기(도). bHasHeldElevation이면 이 각도를 계속 유지한다
+	// 우클릭으로 정한 기울기(도). bHasHeldElevation이면 이 각도를 계속 유지한다
 	float HeldElevationDegrees = 0.f;
 	bool bHasHeldElevation = false;
 	float ElevationErrorIntegral = 0.f;

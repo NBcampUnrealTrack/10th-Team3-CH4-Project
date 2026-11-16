@@ -410,6 +410,37 @@ void USOInventoryComponent::Server_EndDrag_Implementation(USOInventoryComponent*
 
 	bool bSameSlot = (SourceInventory == TargetInventory && SourceSlot == TargetSlot);
 
+	// 다른 아이템이 있는 칸(또는 더 쌓을 수 없는 같은 아이템 칸)에 놓으면 두 칸의 내용을 서로 바꾼다
+	if (!bSameSlot && CanAccessInventory(TargetInventory) && TargetInventory->InventorySlots.IsValidIndex(TargetSlot))
+	{
+		FInventorySlot& TargetSlotRef = TargetInventory->InventorySlots[TargetSlot];
+		const FSOItemData* ItemData = SourceInventory->FindItemData(ItemID);
+		const bool bCanStack = ItemData && TargetSlotRef.ItemID == ItemID && TargetSlotRef.Quantity < ItemData->MaxStackSize;
+
+		if (!TargetSlotRef.IsEmpty() && !TargetSlotRef.IsLocked() && !bCanStack)
+		{
+			FInventorySlot& SourceSlotRef = SourceInventory->InventorySlots[SourceSlot];
+			const FInventorySlot TargetCopy = TargetSlotRef;
+
+			TargetSlotRef.ItemID = ItemID;
+			TargetSlotRef.Quantity = Quantity;
+			TargetSlotRef.RemainingAmount = RemainingAmount;
+
+			SourceSlotRef.ItemID = TargetCopy.ItemID;
+			SourceSlotRef.Quantity = TargetCopy.Quantity;
+			SourceSlotRef.RemainingAmount = TargetCopy.RemainingAmount;
+			SourceSlotRef.LockType = EInventoryLockType::None;
+			SourceSlotRef.LockOwner = nullptr;
+
+			TargetInventory->NotifyInventoryChanged();
+			if (SourceInventory != TargetInventory)
+			{
+				SourceInventory->NotifyInventoryChanged();
+			}
+			return;
+		}
+	}
+
 	if (!bSameSlot && CanAccessInventory(TargetInventory))
 	{
 		int32 LeftCount = TargetInventory->AddItemToSlot(TargetSlot, ItemID, Quantity, RemainingAmount);
@@ -484,6 +515,17 @@ void USOInventoryComponent::Server_DropSlot_Implementation(USOInventoryComponent
 
 	Dropped->InitItem(ItemID, Quantity, RemainingAmount);
 	SourceInventory->RemoveFromSlot(SourceSlot, Quantity);
+}
+
+void USOInventoryComponent::Server_DropOwnSlot_Implementation(int32 SlotIndex)
+{
+	// 드래그 버리기(Server_DropSlot)는 드래그 잠금이 걸린 슬롯만 받으므로, 여기서 잠그고 같은 처리를 재사용한다
+	APlayerState* Me = GetOwnerPlayerState();
+	if (!Me || !TryLockSlot(SlotIndex, EInventoryLockType::Drag, Me))
+	{
+		return;
+	}
+	Server_DropSlot_Implementation(this, SlotIndex);
 }
 
 bool USOInventoryComponent::CanAccessInventory(const USOInventoryComponent* Inventory) const

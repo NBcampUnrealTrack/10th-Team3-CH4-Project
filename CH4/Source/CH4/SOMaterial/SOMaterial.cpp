@@ -1,5 +1,6 @@
 #include "SOMaterial.h"
 
+#include "Camera/CameraComponent.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -12,6 +13,10 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/StaticMesh.h"
 #include "SOMaterialInteractionComponent.h"
+#include "Player/Component/SOBondGunComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -104,6 +109,18 @@ ASOMaterial::ASOMaterial()
 	CarryPreviewMesh->SetCanEverAffectNavigation(false);
 	CarryPreviewMesh->SetCastShadow(false);
 	CarryPreviewMesh->SetVisibility(false);
+
+	// 박힌 못 머리 (못 머리 에셋이 생기면 BP에서 교체)
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> NailCylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (NailCylinder.Succeeded())
+	{
+		NailHeadMesh = NailCylinder.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> NailMetal(TEXT("/Game/Stick_On/Tools/NailGun/M_NailMetal.M_NailMetal"));
+	if (NailMetal.Succeeded())
+	{
+		NailHeadMaterial = NailMetal.Object;
+	}
 }
 
 void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -112,6 +129,9 @@ void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(ThisClass, RepState);
 	DOREPLIFETIME(ThisClass, Assistant);
 	DOREPLIFETIME(ThisClass, Joints);
+	DOREPLIFETIME(ThisClass, DismantleCount);
+	DOREPLIFETIME(ThisClass, PieceScale);
+	DOREPLIFETIME(ThisClass, NailMarks);
 }
 
 void ASOMaterial::BeginPlay()
@@ -213,7 +233,13 @@ void ASOMaterial::RotateCarryTarget(const ACharacter& Requester, float YawDegree
 
 	if (IsPhysicsCarry())
 	{
-		// 물리 끌기: 좌우(Yaw)는 쓰지 않고 위아래 기울기(Pitch)만 조절한다.
+		// 단단히 쥐기: 좌우(Q/E)는 판자-카메라 yaw 차이를 바꿔서, 놓을 때까지 그 방향을 유지한다
+		if (bRigidCarry && bHasCarryYawOffset && !FMath::IsNearlyZero(Yaw))
+		{
+			CarryYawOffset = FRotator::NormalizeAxis(CarryYawOffset + static_cast<float>(Yaw));
+		}
+
+		// 물리 끌기: 위아래 기울기(Pitch)를 조절한다.
 		// 마우스를 위로 올리면 캐릭터 기준 "반대쪽 끝"이 올라간다.
 		// PitchDegrees는 Look 입력 Y값 그대로라 마우스 위 = 음수이므로 부호를 뒤집어 "올림량"으로 쓴다.
 		// (방향이 반대로 느껴지면 SOPlayerCharacter의 bInvertCarryPitch를 켠다)
@@ -409,9 +435,13 @@ void ASOMaterial::SetStateInternal(EMaterialState NewState, ACharacter* NewLeade
 	DragOverstretchTime = 0.f;
 	// 잡을 때마다 판자-카메라 yaw 차이를 다시 잰다 (첫 Tick에서 계산)
 	bHasCarryYawOffset = false;
-	// Alt 기울기 유지도 새로 잡을 때마다 초기화 (기울이기 전에는 반대쪽 끝이 자연스럽게 끌린다)
+	// 우클릭 기울기 유지도 새로 잡을 때마다 초기화 (기울이기 전에는 반대쪽 끝이 자연스럽게 끌린다)
 	bHasHeldElevation = false;
 	ElevationErrorIntegral = 0.f;
+	// 단단히 쥐기: 잡은 순간의 자세(롤)를 첫 Tick에서 다시 잰다
+	bHasRigidFrame = false;
+	LastRigidTarget = FVector::ZeroVector;
+	CarrySwayCurrent = 0.f;
 	if (bPhysicsCarryNext)
 	{
 		MeshComponent->WakeAllRigidBodies();
@@ -592,6 +622,19 @@ bool ASOMaterial::BeginSupport(ACharacter* Requester)
 		return false;
 	}
 
+	// 들고 있는 판자는 사람을 통과하므로, 사람과 겹친 채로 굳히면 그 사람이 판자에 끼인다
+	if (bUsePhysicsDrag)
+	{
+		TArray<FOverlapResult> PawnOverlaps;
+		const FComponentQueryParams Params(SCENE_QUERY_STAT(MaterialSupportPawnOverlap), this);
+		GetWorld()->ComponentOverlapMulti(PawnOverlaps, MeshComponent, GetActorLocation(), GetActorQuat(), Params,
+			FCollisionObjectQueryParams(ECC_Pawn));
+		if (PawnOverlaps.Num() > 0)
+		{
+			return false;
+		}
+	}
+
 	SetState(EMaterialState::Supported, Requester);
 	return GetState() == EMaterialState::Supported;
 }
@@ -646,6 +689,13 @@ bool ASOMaterial::TryGetSupporReachRatio(
 		return false;
 	}
 
+	// 물리 끌기는 판자가 늘 손(시점) 앞에 있으므로 손이 닿는지 따로 재지 않는다 (멀어지면 DragBreakDistance로 놓친다)
+	if (bUsePhysicsDrag)
+	{
+		OutRatio = 0.f;
+		return true;
+	}
+
 	const USceneComponent* Hand =Requester->FindComponentByTag<USceneComponent>(GrabPointTag);
 
 	if (!Hand)
@@ -662,10 +712,10 @@ bool ASOMaterial::TryGetSupporReachRatio(
 
 bool ASOMaterial::HasRider() const
 {
-	//발판이 쓰이고 있는지 확인
+	// 이 판자를 밟고 서 있는 캐릭터가 있는지 (캐릭터의 이동 기반이 판자 메시인지)
 	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
 	{
-		if (It->GetMovementBase() == MeshComponent.Get())
+		if (It->GetMovementBaseObject() == MeshComponent.Get())
 		{
 			return true;
 		}
@@ -847,6 +897,7 @@ bool ASOMaterial::TryCommitStaticJoint(
 	Record.AttachedTo = Surface;
 	Record.FacePoint = FacePoint;
 	Record.FaceNormal = FaceNormal;
+	Record.JointId = NextJointId++;
 
 	// 차감이 성공하기 전에는 접합 완료 알림을 보내지 않는다.
 	Joints.Add(Record);
@@ -863,24 +914,36 @@ bool ASOMaterial::TryCommitStaticJoint(
 
 bool ASOMaterial::CanAcceptJoint() const
 {
+	// 팀원이 들고(Carried) 대고 있는 판자도 고정할 수 있다 (한 명이 대고 다른 한 명이 본드·못으로 고정하는 협동).
+	// 고정되는 순간 들고 있던 사람의 손에서 빠진다 (TryCommitFoamJoint → NotifyMaterialJoined)
 	const EMaterialState State = GetState();
-	return (Joints.Num() == 0 && (State == EMaterialState::Free || State == EMaterialState::Supported)) ||
+	return (Joints.Num() == 0 && (State == EMaterialState::Free || State == EMaterialState::Supported ||
+			State == EMaterialState::Carried)) ||
 		(Joints.Num() == 1 && State == EMaterialState::Cantilever);
 }
 
 bool ASOMaterial::CanJoinToSurface(const UPrimitiveComponent* Surface) const
 {
 	if (!IsValid(Surface) ||
-		Surface->Mobility != EComponentMobility::Static ||
-		Surface->IsSimulatingPhysics() ||
 		Surface->GetCollisionResponseToChannel(MeshComponent->GetCollisionObjectType()) != ECR_Block)
 	{
 		return false;
 	}
 
 	const AActor* SurfaceActor = Surface->GetOwner();
-	return IsValid(SurfaceActor) && !SurfaceActor->IsA<ASOMaterial>() &&
-		!SurfaceActor->ActorHasTag(NoJointTag) && !Surface->ComponentHasTag(NoJointTag);
+	if (!IsValid(SurfaceActor) || SurfaceActor->ActorHasTag(NoJointTag) || Surface->ComponentHasTag(NoJointTag))
+	{
+		return false;
+	}
+
+	// 판자끼리 고정: 이미 벽·바닥(또는 다른 판자)에 고정된 판자는 받침이 된다. 떠 있는 판자끼리는 붙지 않는다
+	if (const ASOMaterial* OtherPlank = Cast<ASOMaterial>(SurfaceActor))
+	{
+		return OtherPlank != this && Surface == OtherPlank->GetMeshComponent() && OtherPlank->IsFixedAnchor();
+	}
+
+	// 그 외: 움직이지 않는 벽·바닥
+	return Surface->Mobility == EComponentMobility::Static && !Surface->IsSimulatingPhysics();
 }
 
 bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector& FoamPoint, const FVector& FaceNormal,
@@ -922,6 +985,7 @@ bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector
 	Record.AttachedTo = const_cast<UPrimitiveComponent*>(Surface);
 	Record.FacePoint = FoamPoint;
 	Record.FaceNormal = FaceNormal;
+	Record.JointId = NextJointId++;
 
 	// 차감이 성공하기 전에는 접합 완료 알림을 보내지 않는다.
 	Joints.Add(Record);
@@ -931,8 +995,22 @@ bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector
 		return false;
 	}
 
+	// 들고 있거나 지지하던 사람. 상태가 바뀌면 Leader가 지워지므로 미리 기억해 둔다
+	ACharacter* PreviousLeader = GetLeader();
+
 	// 접합되면 판자는 그 자리에 고정된다 (Cantilever/Joined는 물리 시뮬레이션을 끈 상태)
 	SetState(Joints.Num() >= 2 ? EMaterialState::Joined : EMaterialState::Cantilever, nullptr);
+
+	// 그 사람의 손(운반·지지 상태)을 정리한다
+	if (IsValid(PreviousLeader))
+	{
+		if (USOMaterialInteractionComponent* LeaderInteraction =
+			PreviousLeader->FindComponentByClass<USOMaterialInteractionComponent>())
+		{
+			LeaderInteraction->NotifyMaterialJoined(this);
+		}
+	}
+
 	NotifyJointsChanged();
 	return true;
 }
@@ -1145,6 +1223,354 @@ void ASOMaterial::OnRep_Joints()
 {
 	NotifyJointsChanged();
 }
+
+#pragma region Dismantle
+bool ASOMaterial::IsDismantleTarget() const
+{
+	const EMaterialState State = GetState();
+	return State == EMaterialState::Cantilever || State == EMaterialState::Joined;
+}
+
+void ASOMaterial::Dismantle()
+{
+	if (!HasAuthority() || !IsDismantleTarget())
+	{
+		return;
+	}
+
+	// 이 판자에 묻은 본드 방울은 지운다 (남겨 두면 다시 뿌릴 때 곧바로 붙어 버린다)
+	USOBondGunComponent::RemoveDepositsOn(GetWorld(), MeshComponent);
+
+	// 이미 최대 횟수만큼 짧아진 판자는 부서진다. 이 판자에 매달려 있던 판자들도 다시 검사한다
+	if (DismantleCount >= MaxShortenCount)
+	{
+		UWorld* World = GetWorld();
+		Destroy();
+		RevalidateStructures(World, this);
+		return;
+	}
+
+	// 붙어 있던 면들의 바깥 방향 (FaceNormal은 표면에서 판자 쪽을 향한다). 겹침을 피해 밀어낼 때 쓴다
+	FVector PushDirection = FVector::ZeroVector;
+	for (const FSOJointRecord& Joint : Joints)
+	{
+		PushDirection += Joint.FaceNormal;
+	}
+	PushDirection = PushDirection.GetSafeNormal();
+
+	++DismantleCount;
+	Joints.Empty();
+	NailMarks.Empty();
+	RefreshNailHeads();
+	ShortenAlongLongAxis();
+
+	// 고정이 풀린 판자는 물리로 떨어진다
+	ReleaseAfterDismantle(PushDirection);
+	NotifyJointsChanged();
+
+	// 이 판자를 받침으로 쓰던 판자들: 접합을 지우고, 벽·바닥까지 이어지지 않으면 같이 떨어진다
+	RevalidateStructures(GetWorld(), this);
+}
+
+void ASOMaterial::ShortenAlongLongAxis()
+{
+	const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+	if (!Mesh)
+	{
+		return;
+	}
+
+	// 스케일까지 반영한 가장 긴 축 = 판자 길이 방향
+	const FBoxSphereBounds Bounds = Mesh->GetBounds();
+	FVector Scale = GetActorScale3D();
+	const FVector ScaledExtent = Bounds.BoxExtent * Scale.GetAbs();
+	int32 LongAxis = ScaledExtent.X >= ScaledExtent.Y ? 0 : 1;
+	if (ScaledExtent.Z > ScaledExtent[LongAxis])
+	{
+		LongAxis = 2;
+	}
+
+	// 피벗이 판자 가운데가 아닐 수 있으므로, 줄인 뒤 가운데가 같은 자리에 오도록 위치를 맞춘다
+	const FVector CenterBefore = GetActorTransform().TransformPosition(Bounds.Origin);
+	Scale[LongAxis] *= ShortenRatio;
+	SetActorScale3D(Scale);
+	const FVector CenterAfter = GetActorTransform().TransformPosition(Bounds.Origin);
+	SetActorLocation(GetActorLocation() + (CenterBefore - CenterAfter), false, nullptr, ETeleportType::TeleportPhysics);
+
+	PieceScale = Scale;
+}
+
+void ASOMaterial::ReleaseAfterDismantle(const FVector& PushDirection)
+{
+	// 고정돼 있던 판자는 벽·바닥에 붙어 있어서 일반 놓기(SetState(Free))로는 겹침 검사에 걸려
+	// PendingRelease(놓기 대기)에 머물고, 그 상태에서는 다시 잡을 수 없다. 해체는 반드시 Free로 끝낸다
+	const FTransform Current = GetActorTransform();
+	FTransform ReleasePose;
+
+	// 1) 지금 자리 또는 기존 놓기 규칙(사람만 겹치면 위로 올리기)으로 빈 자리가 있으면 거기
+	bool bFound = FindReleasePose(Current, true, ReleasePose);
+
+	// 2) 붙어 있던 면 바깥쪽으로 조금씩 밀어서 빈 자리 찾기
+	if (!bFound && !PushDirection.IsNearlyZero())
+	{
+		constexpr float MaxPush = 40.f;
+		for (float Offset = 2.f; Offset <= MaxPush && !bFound; Offset += 2.f)
+		{
+			FTransform Candidate = Current;
+			Candidate.AddToTranslation(PushDirection * Offset);
+			bool bNonPawnBlocker = false;
+			if (!HasReleaseBlocker(Candidate, bNonPawnBlocker))
+			{
+				ReleasePose = Candidate;
+				bFound = true;
+			}
+		}
+	}
+
+	// 3) 그래도 겹치면 그 자리에서 물리를 켠다. 겹친 부분은 물리 엔진이 밀어낸다
+	ReleaseFromPose(bFound ? ReleasePose : Current);
+}
+
+void ASOMaterial::AddNailMark(const FVector& WorldPoint, const FVector& WorldNormal)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	FSONailMark& Mark = NailMarks.AddDefaulted_GetRef();
+	Mark.LocalPosition = GetActorTransform().InverseTransformPosition(WorldPoint);
+	Mark.LocalNormal = GetActorTransform().InverseTransformVectorNoScale(WorldNormal);
+	// 바로 전에 만든 접합에 속한다 (네일건이 TryCommitFoamJoint 직후 호출)
+	Mark.JointId = Joints.Num() > 0 ? Joints.Last().JointId : 0;
+	RefreshNailHeads();
+}
+
+void ASOMaterial::PruneNailMarks()
+{
+	const int32 Removed = NailMarks.RemoveAll([this](const FSONailMark& Mark)
+	{
+		return !Joints.ContainsByPredicate([&Mark](const FSOJointRecord& Joint)
+		{
+			return Joint.JointId == Mark.JointId;
+		});
+	});
+	if (Removed > 0)
+	{
+		RefreshNailHeads();
+	}
+}
+
+#pragma region Structure
+TArray<ASOMaterial*> ASOMaterial::ComputeCollapse(UWorld* World, const ASOMaterial* Removed)
+{
+	TArray<ASOMaterial*> Collapse;
+	if (!World)
+	{
+		return Collapse;
+	}
+
+	// 고정된 판자들 (Removed는 이미 없는 것으로 본다)
+	TArray<ASOMaterial*> Fixed;
+	for (TActorIterator<ASOMaterial> It(World); It; ++It)
+	{
+		ASOMaterial* Plank = *It;
+		if (IsValid(Plank) && Plank != Removed && Plank->IsFixedAnchor())
+		{
+			Fixed.Add(Plank);
+		}
+	}
+
+	// 벽·바닥(판자가 아닌 정적 표면)에 직접 붙은 판자부터 시작해서, 받침이 이어진 판자를 모두 찾는다
+	TSet<const ASOMaterial*> Grounded;
+	for (ASOMaterial* Plank : Fixed)
+	{
+		for (const FSOJointRecord& Joint : Plank->Joints)
+		{
+			const UPrimitiveComponent* Surface = Joint.AttachedTo.Get();
+			if (IsValid(Surface) && IsValid(Surface->GetOwner()) && !Surface->GetOwner()->IsA<ASOMaterial>())
+			{
+				Grounded.Add(Plank);
+				break;
+			}
+		}
+	}
+
+	bool bChanged = true;
+	while (bChanged)
+	{
+		bChanged = false;
+		for (ASOMaterial* Plank : Fixed)
+		{
+			if (Grounded.Contains(Plank))
+			{
+				continue;
+			}
+			for (const FSOJointRecord& Joint : Plank->Joints)
+			{
+				const UPrimitiveComponent* Surface = Joint.AttachedTo.Get();
+				const ASOMaterial* Anchor = IsValid(Surface) ? Cast<ASOMaterial>(Surface->GetOwner()) : nullptr;
+				if (Anchor && Grounded.Contains(Anchor))
+				{
+					Grounded.Add(Plank);
+					bChanged = true;
+					break;
+				}
+			}
+		}
+	}
+
+	for (ASOMaterial* Plank : Fixed)
+	{
+		if (!Grounded.Contains(Plank))
+		{
+			Collapse.Add(Plank);
+		}
+	}
+	return Collapse;
+}
+
+void ASOMaterial::RevalidateStructures(UWorld* World, const ASOMaterial* Removed)
+{
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+
+	const TArray<ASOMaterial*> Collapse = ComputeCollapse(World, Removed);
+	const TSet<ASOMaterial*> CollapseSet(Collapse);
+
+	for (TActorIterator<ASOMaterial> It(World); It; ++It)
+	{
+		ASOMaterial* Plank = *It;
+		if (!IsValid(Plank) || Plank == Removed || !Plank->IsFixedAnchor() || CollapseSet.Contains(Plank))
+		{
+			continue;
+		}
+
+		// 남는 판자: 사라졌거나 떨어지는 판자에 붙어 있던 접합만 지운다 (벽까지 이어진 접합이 하나는 남아 있다)
+		const int32 RemovedCount = Plank->Joints.RemoveAll([Removed, &CollapseSet](const FSOJointRecord& Joint)
+		{
+			const UPrimitiveComponent* Surface = Joint.AttachedTo.Get();
+			if (!IsValid(Surface))
+			{
+				return true;
+			}
+			const ASOMaterial* Anchor = Cast<ASOMaterial>(Surface->GetOwner());
+			return Anchor && (Anchor == Removed || CollapseSet.Contains(const_cast<ASOMaterial*>(Anchor)) || !Anchor->IsFixedAnchor());
+		});
+
+		if (RemovedCount > 0 && Plank->Joints.Num() > 0)
+		{
+			Plank->SetState(Plank->Joints.Num() >= 2 ? EMaterialState::Joined : EMaterialState::Cantilever, nullptr);
+			Plank->PruneNailMarks();
+			Plank->NotifyJointsChanged();
+		}
+	}
+
+	for (ASOMaterial* Plank : Collapse)
+	{
+		Plank->CollapseFromStructure();
+	}
+}
+
+void ASOMaterial::CollapseFromStructure()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	// 떨어지는 판자에 묻은 폼도 지운다 (남겨 두면 근처에서 조금만 뿌려도 다시 붙는다)
+	USOBondGunComponent::RemoveDepositsOn(GetWorld(), MeshComponent);
+
+	Joints.Empty();
+	NailMarks.Empty();
+	RefreshNailHeads();
+
+	// 같이 떨어지는 판자들은 서로 맞닿아 있어서, 겹침 검사 없이 그 자리에서 물리를 켜고
+	// 잠깐 판자끼리(같은 오브젝트 채널) 충돌을 꺼서 서로 밀어내며 튕기지 않게 한다
+	const ECollisionChannel PlankChannel = MeshComponent->GetCollisionObjectType();
+	MeshComponent->SetCollisionResponseToChannel(PlankChannel, ECR_Ignore);
+	ReleaseFromPose(GetActorTransform());
+	NotifyJointsChanged();
+
+	GetWorldTimerManager().SetTimer(CollapseCollisionTimer, this, &ASOMaterial::RestorePlankCollision,
+		FMath::Max(CollapseNoCollideTime, 0.01f), false);
+}
+
+void ASOMaterial::RestorePlankCollision()
+{
+	MeshComponent->SetCollisionResponseToChannel(MeshComponent->GetCollisionObjectType(), ECR_Block);
+}
+#pragma endregion
+
+void ASOMaterial::OnRep_NailMarks()
+{
+	RefreshNailHeads();
+}
+
+void ASOMaterial::RefreshNailHeads()
+{
+	if (GetNetMode() == NM_DedicatedServer || !NailHeadMesh)
+	{
+		return;
+	}
+
+	if (!NailHeadInstances)
+	{
+		if (NailMarks.Num() == 0)
+		{
+			return;
+		}
+
+		NailHeadInstances = NewObject<UInstancedStaticMeshComponent>(this, TEXT("NailHeadInstances"));
+		NailHeadInstances->SetStaticMesh(NailHeadMesh);
+		if (NailHeadMaterial)
+		{
+			NailHeadInstances->SetMaterial(0, NailHeadMaterial);
+		}
+		NailHeadInstances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		NailHeadInstances->SetGenerateOverlapEvents(false);
+		NailHeadInstances->SetCanEverAffectNavigation(false);
+		NailHeadInstances->SetCastShadow(false);
+		// 판자 위치·회전은 따라가고 스케일은 따라가지 않는다
+		NailHeadInstances->SetupAttachment(MeshComponent);
+		NailHeadInstances->SetAbsolute(false, false, true);
+		NailHeadInstances->RegisterComponent();
+		NailHeadInstances->SetWorldScale3D(FVector::OneVector);
+	}
+
+	// 인스턴스 좌표 = 판자 위치·회전 기준(스케일 없음). 판자 기준 좌표에 판자 스케일을 곱해 옮긴다
+	const FVector PlankScale = GetActorScale3D();
+	TArray<FTransform> Transforms;
+	Transforms.Reserve(NailMarks.Num());
+	for (const FSONailMark& Mark : NailMarks)
+	{
+		FVector Normal = FVector(Mark.LocalNormal).GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			Normal = FVector::UpVector;
+		}
+
+		// 원통은 가운데가 피벗이라 두께의 절반만큼 표면 밖으로 빼서 머리가 표면 위에 앉게 한다
+		const double HalfThickness = NailHeadScale.Z * 50.0;
+		const FVector Location = FVector(Mark.LocalPosition) * PlankScale + Normal * HalfThickness;
+		Transforms.Emplace(FRotationMatrix::MakeFromZ(Normal).ToQuat(), Location, NailHeadScale);
+	}
+
+	NailHeadInstances->ClearInstances();
+	NailHeadInstances->AddInstances(Transforms, false, false);
+}
+
+void ASOMaterial::OnRep_PieceScale()
+{
+	if (!PieceScale.IsZero())
+	{
+		SetActorScale3D(PieceScale);
+	}
+}
+#pragma endregion
 
 void ASOMaterial::NotifyJointsChanged()
 {
@@ -1420,6 +1846,170 @@ void ASOMaterial::Tick(float DeltaSeconds)
 }
 
 #pragma region PhysicsDrag
+FVector ASOMaterial::GetLongLocalAxis() const
+{
+	// 스케일까지 반영한 가장 긴 로컬 축 = 판자 길이 방향 (GetCarryAwayAxis와 같은 기준)
+	const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+	const FVector Extent = Mesh ? Mesh->GetBounds().BoxExtent * GetActorScale3D().GetAbs() : FVector::OneVector;
+	if (Extent.Y > Extent.X && Extent.Y >= Extent.Z)
+	{
+		return FVector::YAxisVector;
+	}
+	if (Extent.Z > Extent.X && Extent.Z > Extent.Y)
+	{
+		return FVector::ZAxisVector;
+	}
+	return FVector::XAxisVector;
+}
+
+namespace
+{
+	// 판자 긴 축(X)과 월드 위쪽으로 만든 기준 자세. 긴 축이 거의 수직이면 Fallback을 위쪽 대신 쓴다
+	FQuat MakeCarryFrame(const FVector& LongAxis, const FVector& Fallback)
+	{
+		const FVector UpHint = FMath::Abs(LongAxis.Z) > 0.95 ? Fallback : FVector::UpVector;
+		return FRotationMatrix::MakeFromXZ(LongAxis, UpHint).ToQuat();
+	}
+}
+
+void ASOMaterial::TickRigidCarry(float DeltaSeconds, ACharacter& Leader, const USceneComponent& Hand)
+{
+	UWorld* World = GetWorld();
+	const FRotator Aim = Leader.GetBaseAimRotation();
+	const FVector AimFlat = FRotator(0.0, Aim.Yaw, 0.0).Vector();
+	const FQuat Current = GetActorQuat();
+	const FVector LocalAxis = GetLongLocalAxis();
+
+	// 1) 잡은 순간: 긴 축 방향(앞쪽)·카메라 대비 좌우 각도·롤(눕힘/세움)을 기억한다
+	if (!bHasRigidFrame)
+	{
+		FVector Long = Current.RotateVector(LocalAxis);
+		FVector LongFlat(Long.X, Long.Y, 0.0);
+		RigidAxisSign = FVector::DotProduct(LongFlat, AimFlat) < 0.0 ? -1.f : 1.f;
+		Long *= RigidAxisSign;
+		LongFlat *= RigidAxisSign;
+
+		// 거의 서 있는 판자는 수평 방향이 없으므로 카메라 정면으로 눕힌다
+		CarryYawOffset = LongFlat.SizeSquared() > FMath::Square(0.2)
+			? FMath::FindDeltaAngleDegrees(Aim.Yaw, LongFlat.Rotation().Yaw) : 0.f;
+		bHasCarryYawOffset = true;
+
+		// 긴 축 기준 자세 대비 실제 자세 = 롤(판자를 눕혔는지 세웠는지). 놓을 때까지 유지한다
+		RigidRollOffset = MakeCarryFrame(Long, -AimFlat).Inverse() * Current;
+
+		if (!bHasHeldElevation)
+		{
+			// 기본은 수평으로 든다. 끄면 잡은 순간의 기울기를 유지
+			HeldElevationDegrees = bLevelOnGrab ? 0.f
+				: FMath::Clamp(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Long.Z, -1.0, 1.0))), -MaxHoldElevation, MaxHoldElevation);
+			bHasHeldElevation = true;
+		}
+		bHasRigidFrame = true;
+	}
+
+	// 좌우로 움직이면 관성처럼 살짝 돌아간다 (오른쪽으로 가면 판자가 왼쪽으로 뒤처지듯)
+	const FVector AimRight = FVector::CrossProduct(FVector::UpVector, AimFlat);
+	const double LateralSpeed = FVector::DotProduct(Leader.GetVelocity(), AimRight);
+	const float SwayTarget = -CarrySwayYaw * static_cast<float>(FMath::Clamp(LateralSpeed / CarrySwaySpeedForMax, -1.0, 1.0));
+	CarrySwayCurrent = bHasRigidFrame && CarrySwayYaw > 0.f
+		? FMath::FInterpTo(CarrySwayCurrent, SwayTarget, DeltaSeconds, CarrySwayResponse) : 0.f;
+
+	// 2) 목표 자세: 좌우는 카메라를 따라가고(+흔들림), 위아래는 우클릭으로 정한 기울기, 롤은 잡은 그대로
+	const FVector TargetLong = FRotator(HeldElevationDegrees, Aim.Yaw + CarryYawOffset + CarrySwayCurrent, 0.0).Vector();
+	const FQuat TargetQuat = (MakeCarryFrame(TargetLong, -AimFlat) * RigidRollOffset).GetNormalized();
+
+	// 3) 목표 위치 (무게중심 기준). 무게중심을 직접 당겨서 한 점에 매달려 흔들리지 않는다
+	//    시점 기준이면 카메라에서 바라보는 방향으로 → 늘 화면 가운데, 돌면 플레이어를 축으로 돈다
+	const FVector CenterOfMass = MeshComponent->GetCenterOfMass();
+	FVector HandTarget;
+	if (bHoldAtViewCenter)
+	{
+		const UCameraComponent* Camera = Leader.FindComponentByClass<UCameraComponent>();
+		const FVector ViewOrigin = Camera ? Camera->GetComponentLocation() : Leader.GetPawnViewLocation();
+		HandTarget = ViewOrigin + Aim.Vector() * CarryDistance;
+	}
+	else
+	{
+		HandTarget = GetCarryTargetLocation(Leader, Hand, CarryDistance);
+	}
+	FVector DesiredCenter;
+	if (bHoldAtCenter)
+	{
+		// 판자 가운데를 손 앞에 둔다. 판자가 앞으로 뻗어 있으면 가까운 끝이 손 앞 거리에 오도록 그만큼 더 민다
+		const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+		const FVector Extent = Mesh ? Mesh->GetBounds().BoxExtent * GetActorScale3D().GetAbs() : FVector::ZeroVector;
+		const double HalfLength = FMath::Max3(Extent.X, Extent.Y, Extent.Z);
+		const FVector AimDir = Aim.Vector();
+		DesiredCenter = HandTarget + AimDir * (HalfLength * FMath::Abs(FVector::DotProduct(TargetLong, AimDir)));
+	}
+	else
+	{
+		// 잡은 지점을 손 앞에 두고, 판자는 그 지점에서 목표 자세로 단단히 뻗는다
+		const FVector GrabWorld = GetActorTransform().TransformPosition(RepState.GrabLocalPoint);
+		DesiredCenter = HandTarget + TargetQuat.RotateVector(Current.UnrotateVector(CenterOfMass - GrabWorld));
+	}
+
+	// 목표가 움직이는 속도 (플레이어가 걷거나 돌 때 판자가 뒤처지지 않게 미리 따라간다)
+	const bool bHasHistory = bHasRigidFrame && DeltaSeconds > KINDA_SMALL_NUMBER && LastRigidTarget != FVector::ZeroVector;
+	const FVector TargetVelocity = bHasHistory
+		? ((DesiredCenter - LastRigidTarget) / DeltaSeconds).GetClampedToMaxSize(1500.0) : Leader.GetVelocity();
+	const double AimYawRate = bHasHistory
+		? FMath::Clamp(FMath::DegreesToRadians(FMath::FindDeltaAngleDegrees(LastRigidAimYaw, Aim.Yaw)) / DeltaSeconds, -12.0, 12.0) : 0.0;
+	LastRigidTarget = DesiredCenter;
+	LastRigidAimYaw = Aim.Yaw;
+
+	const FVector Error = DesiredCenter - CenterOfMass;
+	const FVector Velocity = MeshComponent->GetPhysicsLinearVelocity();
+	const float Damping = 2.f * DragDampingRatio * FMath::Sqrt(DragStiffness);
+	FVector Acceleration = (Error * DragStiffness + (TargetVelocity - Velocity) * Damping)
+		.GetClampedToMaxSize(MaxDragAcceleration);
+	// 무게중심에 중력만큼 위로 힘을 줘서 처지지 않게 한다 (손으로 받치고 있는 느낌)
+	Acceleration.Z -= World ? World->GetGravityZ() : -980.f;
+	MeshComponent->AddForce(Acceleration * MeshComponent->GetMass());
+
+	// 4) 회전: 목표 자세와의 차이만큼 세 축 모두 각가속도로 돌린다 (PD)
+	FQuat Delta = TargetQuat * Current.Inverse();
+	if (Delta.W < 0.0)
+	{
+		Delta = Delta * -1.0;
+	}
+	FVector Axis;
+	double Angle = 0.0;
+	Delta.ToAxisAndAngle(Axis, Angle);
+	const FVector AngularVelocity = MeshComponent->GetPhysicsAngularVelocityInRadians();
+	const FVector AngularAcceleration =
+		(Axis * (Angle * RigidRotStiffness) +
+			(FVector(0.0, 0.0, AimYawRate) - AngularVelocity) * (2.0 * RigidRotDampingRatio * FMath::Sqrt(RigidRotStiffness)))
+		.GetClampedToMaxSize(MaxRigidAngularAcceleration);
+	MeshComponent->AddTorqueInRadians(AngularAcceleration, NAME_None, true);
+
+	if (!MeshComponent->IsAnyRigidBodyAwake())
+	{
+		MeshComponent->WakeAllRigidBodies();
+	}
+
+	// 5) 어딘가에 걸려 손에서 너무 멀어진 채로 버티면 놓친다 (예전 방식과 같은 기준)
+	if (Error.SizeSquared() > FMath::Square(static_cast<double>(DragBreakDistance)))
+	{
+		DragOverstretchTime += DeltaSeconds;
+		if (DragOverstretchTime >= DragBreakTime)
+		{
+			if (USOMaterialInteractionComponent* Interaction = Leader.FindComponentByClass<USOMaterialInteractionComponent>())
+			{
+				Interaction->ForceRelease();
+			}
+			else
+			{
+				ReleaseFromPhysicsCarry();
+			}
+		}
+	}
+	else
+	{
+		DragOverstretchTime = 0.f;
+	}
+}
+
 bool ASOMaterial::IsPhysicsCarry() const
 {
 	return bUsePhysicsDrag && GetState() == EMaterialState::Carried;
@@ -1530,11 +2120,11 @@ void ASOMaterial::ApplyCarryPhysicsSettings(bool bCarrying)
  *
  * [호출]   ASOMaterial::Tick (서버, 상태가 Carried이고 bUsePhysicsDrag일 때)
  * [읽는 값] 들고 있는 캐릭터의 "GrabPoint" 컴포넌트 위치, 조준 방향, CarryDistance(휠),
- *          HeldElevationDegrees(Alt 기울기), CarryYawOffset(잡을 때 판자-카메라 각도 차)
+ *          HeldElevationDegrees(우클릭 기울기), CarryYawOffset(잡을 때 판자-카메라 각도 차)
  *
  * [처리 순서]
  *   1) 잡은 지점을 손 앞 목표로 당기는 스프링-댐퍼 (Drag* 값)
- *   2) Alt로 기울였으면 그 각도를 유지 (HoldElevation*, 무게로 처지는 만큼 적분 보정)
+ *   2) 우클릭으로 기울였으면 그 각도를 유지 (HoldElevation*, 무게로 처지는 만큼 적분 보정)
  *   3) 카메라 yaw를 따라 판자를 수평으로 돌림 (YawFollow*)
  *   4) 잡은 지점이 DragBreakDistance 이상 벌어진 채 DragBreakTime이 지나면 놓침
  *      → 캐릭터의 USOMaterialInteractionComponent::ForceRelease 호출
@@ -1548,6 +2138,13 @@ void ASOMaterial::TickPhysicsDrag(float DeltaSeconds)
 
 	if (!Hand || !MeshComponent->IsSimulatingPhysics())
 	{
+		return;
+	}
+
+	// 단단히 쥐기 (기본): 판자 전체 자세를 잡는다. 아래는 예전 "잡은 한 점에 매달기" 방식
+	if (bRigidCarry)
+	{
+		TickRigidCarry(DeltaSeconds, *Leader, *Hand);
 		return;
 	}
 
@@ -1567,7 +2164,7 @@ void ASOMaterial::TickPhysicsDrag(float DeltaSeconds)
 
 	MeshComponent->AddForceAtLocation(Acceleration * MeshComponent->GetMass(), GrabWorld);
 
-	// 2) Alt 기울기 유지: 한 번 기울이면 "반대쪽 끝의 높이 각도(elevation)"를 놓을 때까지 유지한다.
+	// 2) 우클릭 기울기 유지: 한 번 기울이면 "반대쪽 끝의 높이 각도(elevation)"를 놓을 때까지 유지한다.
 	//    회전축 = (판자 수평 방향 × 위쪽). 이 축으로 + 회전하면 반대쪽 끝이 올라간다.
 	//    P(비례) + I(적분, 무게로 처지는 만큼 보정) + D(감쇠) 제어. pitch 성분에만 토크를 준다.
 	FVector AwayAxis;
@@ -1601,7 +2198,7 @@ void ASOMaterial::TickPhysicsDrag(float DeltaSeconds)
 	}
 
 	// 3) 카메라 yaw 따라가기: 잡은 순간의 "판자 방향 - 카메라 방향" 차이를 유지하도록 월드 Z축으로만 돌린다.
-	//    pitch·roll에는 토크를 주지 않는다. Alt를 누르는 동안은 카메라가 멈추므로 판자 yaw도 그대로다.
+	//    pitch·roll에는 토크를 주지 않는다. 우클릭을 누르는 동안은 카메라가 멈추므로 판자 yaw도 그대로다.
 	float HeadingYaw = 0.f;
 	if (bYawFollowsCamera && YawFollowStiffness > 0.f && GetCarryHeadingYaw(HeadingYaw))
 	{

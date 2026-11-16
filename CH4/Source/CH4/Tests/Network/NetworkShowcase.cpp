@@ -107,7 +107,8 @@ void ANetworkShowcaseGameMode::StopPawnActions(APawn* ControlledPawn)
 	if (USOMaterialInteractionComponent* Interaction = ControlledPawn->FindComponentByClass<USOMaterialInteractionComponent>())
 	{
 		Interaction->RequestCancelJoin();
-		Interaction->NotifySupportedMaterialJoined(Interaction->GetSupportedMaterial());
+		// 지지 중이던 판자에서 손을 뗀다 (함수 이름이 NotifySupportedMaterialJoined → NotifyMaterialJoined로 바뀜)
+		Interaction->NotifyMaterialJoined(Interaction->GetSupportedMaterial());
 		Interaction->ForceRelease();
 	}
 	// Release locks owned by the departing/dead player, including backpack inventories.

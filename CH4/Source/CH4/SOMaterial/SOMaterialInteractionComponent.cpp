@@ -32,6 +32,9 @@ void USOMaterialInteractionComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 	DOREPLIFETIME_CONDITION(ThisClass, JoinProgress, COND_OwnerOnly);
 	DOREPLIFETIME(ThisClass, SupportedMaterial);
 	DOREPLIFETIME_CONDITION(ThisClass, bSupportReachWarning, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, DismantleProgress, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, bDismantleWillBreak, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, DismantleCollapseCount, COND_OwnerOnly);
 }
 
 void USOMaterialInteractionComponent::RequestGrab()
@@ -139,6 +142,49 @@ void USOMaterialInteractionComponent::RequestToggleSupport()
 	}
 }
 
+void USOMaterialInteractionComponent::RequestSetSupportHeld(bool bHeld)
+{
+	if (ACharacter* Me = GetOwnerCharacter(); Me && Me->IsLocallyControlled())
+	{
+		if (bHeld)
+		{
+			GetWorld()->GetTimerManager().ClearTimer(CarryLookTimer);
+			PendingCarryLook = FVector2D::ZeroVector;
+			PendingCarryLookMaterial.Reset();
+		}
+		Server_SetSupportHeld(bHeld);
+	}
+}
+
+void USOMaterialInteractionComponent::Server_SetSupportHeld_Implementation(bool bHeld)
+{
+	if (bHeld)
+	{
+		if (CarriedMaterial && !SupportedMaterial)
+		{
+			BeginSupport();
+		}
+		return;
+	}
+
+	ASOMaterial* Material = SupportedMaterial.Get();
+	if (!IsValid(Material) || Material->GetState() != EMaterialState::Supported || Material->GetLeader() != GetOwnerCharacter())
+	{
+		return;
+	}
+
+	// 고정점이 없고 위에 아무도 없으면 다시 든다. 그 외에는 손만 놓는다 (위에 선 사람은 판자와 함께 떨어진다)
+	if (Material->GetJointCount() == 0 && !Material->HasRider())
+	{
+		TryGrab(Material);
+		if (CarriedMaterial.Get() == Material)
+		{
+			return;
+		}
+	}
+	EndSupport();
+}
+
 bool USOMaterialInteractionComponent::HandleCarryLookInput(
 	float MouseX, float MouseY, bool bRotateKeyDown)
 {
@@ -178,6 +224,33 @@ bool USOMaterialInteractionComponent::HandleCarryLookInput(
 	return true;
 }
 
+void USOMaterialInteractionComponent::AddCarryYawInput(float YawDegrees)
+{
+	ACharacter* Me = GetOwnerCharacter();
+	ASOMaterial* Material = CarriedMaterial.Get();
+	if (!Me || !Me->IsLocallyControlled() || !IsValid(Material) ||
+		Material->GetState() != EMaterialState::Carried || !FMath::IsFinite(YawDegrees) || FMath::IsNearlyZero(YawDegrees))
+	{
+		return;
+	}
+
+	if (PendingCarryLookMaterial.Get() != Material)
+	{
+		PendingCarryLook = FVector2D::ZeroVector;
+		PendingCarryLookMaterial = Material;
+	}
+	PendingCarryLook.X += YawDegrees;
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (!Timers.IsTimerActive(CarryLookTimer))
+	{
+		Timers.SetTimer(
+			CarryLookTimer, this,
+			&USOMaterialInteractionComponent::FlushCarryLookInput,
+			1.f / 30.f, false);
+	}
+}
+
 void USOMaterialInteractionComponent::FlushCarryLookInput()
 {
 	ASOMaterial* Material = PendingCarryLookMaterial.Get();
@@ -215,11 +288,39 @@ void USOMaterialInteractionComponent::RequestAdjustCarryDistance(float DeltaCm)
 	Server_AdjustCarryDistance(Material, DeltaCm);
 }
 
-void USOMaterialInteractionComponent::NotifySupportedMaterialJoined(ASOMaterial* Material)
+void USOMaterialInteractionComponent::RequestReleaseSupport()
 {
-	if (GetOwner() && GetOwner()->HasAuthority() && Material && SupportedMaterial.Get() == Material)
+	if (ACharacter* Me = GetOwnerCharacter(); Me && Me->IsLocallyControlled() && SupportedMaterial)
+	{
+		Server_ReleaseSupport();
+	}
+}
+
+void USOMaterialInteractionComponent::Server_ReleaseSupport_Implementation()
+{
+	// 지지만 풀고 다시 들지는 않는다. 판자는 고정점(본드·못)이 있으면 그대로, 없으면 Free(물리)로 떨어진다
+	if (SupportedMaterial)
 	{
 		EndSupport();
+	}
+}
+
+void USOMaterialInteractionComponent::NotifyMaterialJoined(ASOMaterial* Material)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !Material)
+	{
+		return;
+	}
+
+	if (SupportedMaterial.Get() == Material)
+	{
+		EndSupport();
+	}
+
+	// 들고 있던 판자가 고정되면 손에서 빠진다 (판자 상태는 이미 Cantilever/Joined)
+	if (CarriedMaterial.Get() == Material)
+	{
+		CarriedMaterial = nullptr;
 	}
 }
 
@@ -333,6 +434,7 @@ void USOMaterialInteractionComponent::EndPlay(const EEndPlayReason::Type EndPlay
 		CancelJoin();
 		EndSupport();
 		ReleaseCarried(true);
+		ClearDismantle();
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -394,6 +496,13 @@ void USOMaterialInteractionComponent::TryGrab(
 	if (!RequestedLocalPoint || RequestedLocalPoint->ContainsNaN() ||
 		Material->GetState() != EMaterialState::Free)
 	{
+		return;
+	}
+
+	// 위에 사람이 서 있는 판자는 들 수 없다 (들면 그 사람이 판자를 뚫고 떨어진다)
+	if (Material->HasRider())
+	{
+		Client_SupportResumeBlockedByRider();
 		return;
 	}
 
@@ -627,6 +736,165 @@ void USOMaterialInteractionComponent::Server_CancelJoin_Implementation()
 {
 	CancelJoin();
 }
+
+#pragma region Dismantle
+ASOMaterial* USOMaterialInteractionComponent::FindDismantleTarget() const
+{
+	ACharacter* Me = GetOwnerCharacter();
+	const AController* Controller = IsValid(Me) ? Me->GetController() : nullptr;
+	if (!Controller || MaxGrabDistance <= 0.f)
+	{
+		return nullptr;
+	}
+
+	// 잡기와 같은 조준·사거리 (화면 중앙, 캐릭터에서 MaxGrabDistance 안)
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const double TraceLength = static_cast<double>(MaxGrabDistance) + FVector::Dist(ViewLocation, Me->GetActorLocation());
+
+	FHitResult Hit;
+	if (!TraceGrabSurface(ViewLocation, ViewLocation + ViewRotation.Vector() * TraceLength, Hit))
+	{
+		return nullptr;
+	}
+
+	ASOMaterial* Material = Cast<ASOMaterial>(Hit.GetActor());
+	return IsValid(Material) && Material->IsDismantleTarget() && IsGrabPointInRange(*Me, Hit.ImpactPoint)
+		? Material : nullptr;
+}
+
+bool USOMaterialInteractionComponent::TryRequestBeginDismantle()
+{
+	const ACharacter* Me = GetOwnerCharacter();
+	if (!Me || !Me->IsLocallyControlled() || CarriedMaterial || IsDismantling())
+	{
+		return false;
+	}
+
+	ASOMaterial* Target = FindDismantleTarget();
+	if (!Target)
+	{
+		return false;
+	}
+
+	Server_BeginDismantle(Target);
+	return true;
+}
+
+void USOMaterialInteractionComponent::RequestCancelDismantle()
+{
+	const ACharacter* Me = GetOwnerCharacter();
+	if (Me && Me->IsLocallyControlled())
+	{
+		Server_CancelDismantle();
+	}
+}
+
+float USOMaterialInteractionComponent::GetDismantleProgress() const
+{
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (!IsDismantling() || !GameState)
+	{
+		return 0.f;
+	}
+
+	const double Elapsed = GameState->GetServerWorldTimeSeconds() - DismantleProgress.StartServerTime;
+	return FMath::Clamp(static_cast<float>(Elapsed / DismantleProgress.HoldTime), 0.f, 1.f);
+}
+
+bool USOMaterialInteractionComponent::IsDismantleStillValid(const ASOMaterial* Material) const
+{
+	ACharacter* Me = GetOwnerCharacter();
+	if (!IsValid(Me) || !IsValid(Material) || !Material->IsDismantleTarget())
+	{
+		return false;
+	}
+
+	// 서버도 클라이언트 카메라 위치를 알고 있으므로 같은 조준 검사를 한다 (시선을 돌리거나 멀어지면 취소)
+	return FindDismantleTarget() == Material;
+}
+
+void USOMaterialInteractionComponent::Server_BeginDismantle_Implementation(ASOMaterial* Material)
+{
+	if (IsDismantling() || CarriedMaterial || !IsDismantleStillValid(Material))
+	{
+		return;
+	}
+
+	// 판자 위에 사람이 있어도 해체할 수 있다 (같이 떨어진다). 같이 떨어질 판자 수만 HUD에 알려 준다
+	DismantleMaterial = Material;
+	bDismantleWillBreak = Material->WillBreakOnDismantle();
+	DismantleCollapseCount = ComputeDismantleCollapseCount(Material);
+	DismantleProgress.HoldTime = DismantleHoldTime;
+	// 클라이언트 게이지가 GetServerWorldTimeSeconds 기준으로 계산하므로 같은 시계를 쓴다
+	const AGameStateBase* GameState = GetWorld()->GetGameState();
+	DismantleProgress.StartServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	Timers.SetTimer(DismantleCompleteTimer, this, &ThisClass::CompleteDismantle, DismantleHoldTime, false);
+	Timers.SetTimer(DismantleCheckTimer, this, &ThisClass::CheckDismantle, 0.2f, true);
+}
+
+void USOMaterialInteractionComponent::Server_CancelDismantle_Implementation()
+{
+	ClearDismantle();
+}
+
+void USOMaterialInteractionComponent::CheckDismantle()
+{
+	const ASOMaterial* Material = DismantleMaterial.Get();
+	if (!IsDismantleStillValid(Material))
+	{
+		ClearDismantle();
+		Client_JoinRejected(EJoinRejectReason::Interrupted);
+		return;
+	}
+
+	// 진행 중에도 구조가 바뀔 수 있으므로 (다른 판자가 붙는 등) 같이 떨어질 판자 수를 다시 계산한다
+	DismantleCollapseCount = ComputeDismantleCollapseCount(Material);
+}
+
+uint8 USOMaterialInteractionComponent::ComputeDismantleCollapseCount(const ASOMaterial* Material) const
+{
+	if (!IsValid(Material))
+	{
+		return 0;
+	}
+	const int32 Count = ASOMaterial::ComputeCollapse(GetWorld(), Material).Num();
+	return static_cast<uint8>(FMath::Clamp(Count, 0, 255));
+}
+
+void USOMaterialInteractionComponent::CompleteDismantle()
+{
+	ASOMaterial* Material = DismantleMaterial.Get();
+	const bool bValid = IsDismantleStillValid(Material);
+	ClearDismantle();
+
+	if (bValid)
+	{
+		Material->Dismantle();
+	}
+	else
+	{
+		Client_JoinRejected(EJoinRejectReason::Interrupted);
+	}
+}
+
+void USOMaterialInteractionComponent::ClearDismantle()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DismantleCompleteTimer);
+		World->GetTimerManager().ClearTimer(DismantleCheckTimer);
+	}
+
+	DismantleMaterial.Reset();
+	DismantleProgress = FSOJoinProgress();
+	bDismantleWillBreak = false;
+	DismantleCollapseCount = 0;
+}
+#pragma endregion
 
 void USOMaterialInteractionComponent::Client_JoinRejected_Implementation(EJoinRejectReason Reason)
 {

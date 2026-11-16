@@ -37,6 +37,7 @@ protected:
 
 	bool bCanRun;
 	bool bIsClimb;
+	bool bIsSupporting = false;
 
 	float DrainRunPerSec = 20.0f;
 	float RegenDelay = 1.0f;
@@ -58,6 +59,10 @@ public:
 	bool GetbIsClimb() { return bIsClimb; }
 
 	void SetbIsClimb(bool Temp) { bIsClimb = Temp; }
+
+	// 판자를 손으로 잡고(지지) 있는 동안 true. 가만히 서 있어도 스태미나가 깎이게 한다 (SOPlayerCharacter가 설정)
+	void SetbIsSupporting(bool Temp) { bIsSupporting = Temp; }
+	bool GetbIsSupporting() const { return bIsSupporting; }
 
 	void StartDrain(float Temp);
 	void ChangeDrain(float Temp);
