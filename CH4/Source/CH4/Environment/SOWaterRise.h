@@ -33,6 +33,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Environment")
 	float GetWaterZWithWave() const;
 
+	// Pure historical query for predicted/replayed character movement.
+	float GetWaterZWithWaveAtTime(float Time) const;
+
 	// 일정 간격마다 속도가 늘 때 누적 상승량
 	UFUNCTION(BlueprintPure, Category = "Environment")
 	static float CalcRiseHeight(float Time, float StartSpeed, float SpeedStep, float StepInterval);

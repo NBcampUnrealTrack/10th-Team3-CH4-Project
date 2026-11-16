@@ -57,6 +57,11 @@ float ASOWaterRise::GetWaterZWithWave() const
 	return GetOceanBaseZ() + FloodHeight;
 }
 
+float ASOWaterRise::GetWaterZWithWaveAtTime(float Time) const
+{
+	return GetOceanBaseZ() + GetRiseHeightAtTime(Time) + GetSurgeHeightAtTime(Time);
+}
+
 float ASOWaterRise::GetRiseHeightAtTime(float Time) const
 {
 	const FSOLevelBalanceRow* BalanceRow = Balance.GetRow<FSOLevelBalanceRow>(TEXT("SOWaterRise"));

@@ -17,6 +17,7 @@
 #include "Player/Component/SOExtendHandComponent.h"
 #include "Player/Component/SOBondGunComponent.h"
 #include "Player/Component/SONailGunComponent.h"
+#include "Player/Component/SOCharacterMovementComponent.h"
 #include "UI/SOHUDWidget.h"
 
 // 혼자 PIE 두 창으로 테스트할 때: 1이면 좌클릭이 받치기 토글 (누르면 받치고, 다시 누르면 다시 든다)
@@ -27,7 +28,8 @@ static TAutoConsoleVariable<bool> CVarSupportToggle(
 	ECVF_Cheat);
 
 
-ASOPlayerCharacter::ASOPlayerCharacter()
+ASOPlayerCharacter::ASOPlayerCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<USOCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	PrimaryActorTick.bCanEverTick = false;
 

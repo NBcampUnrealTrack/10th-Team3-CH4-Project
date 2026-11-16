@@ -69,7 +69,7 @@ class CH4_API ASOPlayerCharacter : public ACharacter
 	GENERATED_BODY()
 
 public:
-	ASOPlayerCharacter();
+	ASOPlayerCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
 #pragma region Component
 protected:

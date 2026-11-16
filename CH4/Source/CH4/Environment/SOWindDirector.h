@@ -32,6 +32,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Environment")
 	bool IsSheltered(const FVector& Location, const AActor* IgnoredActor) const;
 
+	// Used by character movement prediction and saved-move replay, independently of director Tick.
+	FVector GetCharacterWindVelocityAtTime(const APawn* Pawn, float MatchTime, float MoveDuration = 0.f) const;
+	static float GetGustFraction(float MatchTime, float MoveDuration, float Interval, float Duration);
+
 	UFUNCTION(BlueprintPure, Category = "Environment")
 	bool IsGustActive() const { return StartedGust > EndedGust; }
 
