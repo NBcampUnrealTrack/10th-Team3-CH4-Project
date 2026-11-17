@@ -53,17 +53,4 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void Server_StopGrab();
-
-#pragma region HandIK
-protected:
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
-	FVector LeftHandIKLocation;
-
-public:
-	UFUNCTION(BlueprintCallable)
-	void UpdateHandIKLocation();
-
-private:
-	FVector MoveVectorByAxis(const FVector& Origin, const FRotator& Rotation, EAxis::Type Axis, float Distance) const;
-#pragma endregion
 };

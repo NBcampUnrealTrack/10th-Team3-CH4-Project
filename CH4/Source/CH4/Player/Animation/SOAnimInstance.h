@@ -50,4 +50,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	uint8 bIsPipeGrab : 1;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	FVector LeftHandLoc;
+public:
+	void SetLeftHandLoc(FVector Loc) { LeftHandLoc = Loc; }
+	FVector GetLeftHandLoc() { return LeftHandLoc; }
 };
