@@ -12,14 +12,16 @@
 //   - USOMaterialInteractionComponent   : 운반·지지·접합 상태 → 안내 문구, 접합 게이지, 실패 메시지
 //   - USOBondGunComponent   : 본드건 분사 게이지·안내 문구
 //   - USOInventoryComponent : 슬롯 (SetSlot / SetSlotInfo)
-//       * 슬롯 위젯(WBP_SOItemSlot)의 TXT_Name, PB_Remaining은 C++가 이름으로 찾아 직접 채운다
+//       * 슬롯 위젯(WBP_SOItemSlot)의 PB_Remaining은 C++가 이름으로 찾아 직접 채운다 (TXT_Name은 숨김)
 //         (BaseSlot_0~1 = 기본 슬롯, BaseSlot_3~6 = 배낭 슬롯)
 //
 // [네트워크]
 //   로컬 플레이어 화면 전용. 서버에서 복제된 값만 읽는다.
 //
 // [에디터에서 조절]
-//   WBP_SOHUD > Class Defaults > SO|HUD (안내 문구, 대체 아이콘 FallbackItemIcon)
+//   WBP_SOHUD > Class Defaults > SO|HUD (안내 아이콘 Icons, 대체 아이콘 FallbackItemIcon)
+//   안내는 아이콘 + 짧은 글자 칩(C++가 만듦)으로 보여 주고, 예전 글자 위젯(TXT_Prompt, BD_Toast,
+//   BDG_Wave/Gust, VB_SupportHints 등)은 시작할 때 숨긴다
 // ============================================================================
 
 #pragma once
@@ -37,6 +39,36 @@ class UTextBlock;
 class USOInventoryComponent;
 class ASOWaveDirector;
 class ASOWindDirector;
+// 안내 칩에 쓰는 아이콘 묶음. 아이콘 + 짧은 글자로 상황을 알린다
+USTRUCT(BlueprintType)
+struct FSOHUDIcons
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> MouseLMB;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> BondAim;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> NailShoot;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> ArrowRight;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> BondGun;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> NailGun;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Dismantle;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Break;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Collapse;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> TooFar;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Rider;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Lock;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Check;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Cross;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Wave;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> Wind;
+	// 조준점 위에 잠깐 뜨는 성공(초록 ✓)·실패(빨강 ✗) 표시
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> MarkCheck;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> MarkCross;
+	// 탄창 패널의 예비 탄약 아이콘 (본드 아이템 / 못 아이템)
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> BondItem;
+	UPROPERTY(EditDefaultsOnly) TObjectPtr<UTexture2D> NailItem;
+};
+
 /**
  * 인게임 HUD 베이스. ASOPlayerController가 로컬 플레이어에게만 생성하고 BindPawn을 호출함.
  * C++이 상태를 읽어 아래 BlueprintImplementableEvent로 넘기므로 WBP는 표시만 구현하면 됨.
@@ -63,6 +95,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "SO|HUD")
 	static FText GetJoinRejectText(EJoinRejectReason Reason);
+
+	// 못을 쏜 결과의 짧은 글자 (성공이면 빈 글자)
+	static FText GetNailShotResultText(ESONailShotResult Result);
 
 	// Tab 배낭 패널. 배낭을 메고 있을 때만 열린다. 배낭 슬롯은 열려 있을 때만 보인다 (SetBackpackVisible)
 	UFUNCTION(BlueprintCallable, Category = "SO|HUD")
@@ -116,79 +151,36 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "SO|HUD|Material")
 	void OnJoinRejectedNotice(EJoinRejectReason Reason, const FText& Message);
 
-	// 키 안내는 SOPlayerCharacter의 입력 배치(E 상호작용, 좌클릭 받치기, 휠 거리, 우클릭 기울이기·Q/E 돌리기)와 맞춰야 한다
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText CarryPromptText = NSLOCTEXT("SOHUD", "CarryPrompt3", "E 놓기 · 좌클릭 길게 받치기 · 휠 거리 · 우클릭+마우스 기울이기 · 우클릭+Q/E 돌리기");
-
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText JoinPromptText = NSLOCTEXT("SOHUD", "JoinPrompt", "접합 중... E를 계속 누르세요");
-
-	// 지지 중일 때 프롬프트. 비워 두면 표시하지 않는다
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText SupportPromptText = NSLOCTEXT("SOHUD", "SupportPrompt2", "받치는 중 (스태미나 소모) · 좌클릭을 떼면 다시 들기 · E 손 놓기");
-
-	// 위에 사람이 서 있어 판자를 들 수 없을 때 잠깐 보여 주는 안내
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText RiderBlockedPromptText = NSLOCTEXT("SOHUD", "RiderBlockedPrompt", "위에 사람이 있어 판자를 들 수 없어요");
-
+	// ── 안내는 아이콘 + 짧은 글자 칩으로 보여 준다 (FSOHUDIcons) ──
+	// 위에 사람이 있어 판자를 들거나 해체할 수 없을 때 [사람][자물쇠] 칩을 보여 주는 시간(초)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "0.0"))
 	float RiderBlockedShowTime = 2.f;
 
-	// 본드건 장착 중 (분사 전)
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText BondEquippedPromptText = NSLOCTEXT("SOHUD", "BondEquippedPrompt3", "좌클릭 길게: 판자와 벽이 맞닿은 곳에 폼 뿌리기");
-
-	// 본드건 탄창이 비었을 때
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText BondEmptyPromptText = NSLOCTEXT("SOHUD", "BondEmptyPrompt2", "본드가 비었어요 · 본드를 손에 들고 좌클릭해 충전");
-
-	// 본드 아이템을 손에 들었을 때 (뒤에 본드건 탄창 잔량이 붙는다)
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText BondRefillPromptText = NSLOCTEXT("SOHUD", "BondRefillPrompt", "좌클릭: 본드건 충전");
-
-	// 네일건을 들었을 때 (뒤에 못 잔량이 붙는다)
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText NailEquippedPromptText = NSLOCTEXT("SOHUD", "NailEquippedPrompt2", "좌클릭: 판자를 맞혀 뒤쪽 벽에 못 박기");
-
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText NailEmptyPromptText = NSLOCTEXT("SOHUD", "NailEmptyPrompt2", "못이 비었어요 · 못을 손에 들고 좌클릭해 충전");
-
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText NailRefillPromptText = NSLOCTEXT("SOHUD", "NailRefillPrompt", "좌클릭: 네일건 충전");
-
-	// ── 해체 (E 길게) ──
-	// 고정된 판자를 조준했을 때. {0} = 짧아지며 해체할 수 있는 남은 횟수
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText DismantleAimPromptText = NSLOCTEXT("SOHUD", "DismantleAimPrompt", "E 길게: 해체 (판자가 짧아짐 · 남은 횟수 {0})");
-
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText DismantleAimBreakPromptText = NSLOCTEXT("SOHUD", "DismantleAimBreakPrompt", "E 길게: 해체 (이 판자는 부서져요)");
-
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText DismantlingPromptText = NSLOCTEXT("SOHUD", "DismantlingPrompt", "해체 중... E를 계속 누르세요");
-
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText DismantleBreakingPromptText = NSLOCTEXT("SOHUD", "DismantleBreakingPrompt", "해체 중... 판자가 부서집니다");
-
-	// 해체 중 문구 뒤에 붙는다. {0} = 해체 중 문구, {1} = 같이 떨어질 판자 수
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText DismantleCollapsePromptFmt = NSLOCTEXT("SOHUD", "DismantleCollapsePrompt", "{0} · 연결된 판자 {1}개도 떨어져요");
-
-	// 못을 쏜 뒤 결과(고정됨·실패 이유)를 보여 주는 시간(초)
+	// 못을 쏜 뒤·접합 실패 뒤 조준점 위 ✓/✗ 와 실패 이유를 보여 주는 시간(초)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "0.0"))
 	float NailResultShowTime = 1.5f;
 
-	// 본드를 뿌리는데 접합할 이음새가 아닐 때
+	// 안내 칩에 쓰는 아이콘들 (기본값은 /Game/Stick_On/UI/Icons 의 T_Icon_*)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText BondNoTargetPromptText = NSLOCTEXT("SOHUD", "BondNoTargetPrompt2", "판자와 벽이 맞닿은 곳을 조준하세요");
+	FSOHUDIcons Icons;
 
-	// 이음새에 본드를 뿌리는 중
+	// 칩 안 아이콘 크기, 조준점 위 ✓/✗ 크기, 파도·돌풍 경고 아이콘 크기
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText BondSprayingPromptText = NSLOCTEXT("SOHUD", "BondSprayingPrompt", "본드 뿌리는 중...");
+	float PromptIconSize = 26.f;
 
-	// 지지 중 판자에서 너무 멀어졌을 때 프롬프트 (SupportPromptText 대신 표시)
-	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
-	FText SupportReachWarningPromptText = NSLOCTEXT("SOHUD", "SupportReachWarningPrompt", "판자에서 너무 멀어요! 가까이 가세요");
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "8.0"))
+	float CrosshairMarkSize = 30.f;
+
+	// 해체할 수 있는 판자·이음새를 조준할 때 조준점 크기 (평소 6)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt", meta = (ClampMin = "2.0"))
+	float CrosshairTargetSize = 10.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Hazard")
+	float HazardIconSize = 40.f;
+
+	// 파도·돌풍 경고 칩의 화면 위쪽 가운데로부터 거리
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Hazard")
+	float HazardOffsetY = 28.f;
 
 	// 돌풍 경고에 돌풍 진행 중 상태도 포함할지
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Hazard")
@@ -209,7 +201,7 @@ protected:
 	FText TeammateBackpackTitleText = NSLOCTEXT("SOHUD", "TeammateBackpackTitle", "팀원 배낭");
 
 	// 아이템 데이터(DT_Item)에 Icon이 비어 있을 때 슬롯에 대신 보여 줄 아이콘.
-	// 비어 있으면 슬롯이 빈 칸처럼 보여서, 기본값으로 엔진 기본 텍스처를 넣어 둔다
+	// 비어 있으면 슬롯이 빈 칸처럼 보여서, 기본값으로 T_Icon_ItemUnknown(점선 상자 + 물음표)을 넣어 둔다
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Slot")
 	TObjectPtr<UTexture2D> FallbackItemIcon;
 
@@ -338,9 +330,122 @@ private:
 	TObjectPtr<class UBorder> PromptChip;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> PromptChipText;
+	TObjectPtr<class UHorizontalBox> PromptChipRow;
 
-	// 조준점에서 아래로 떨어진 거리와 글자 크기
+	// 칩 한 장의 내용: [E 키캡] [마우스] 아이콘들 + 짧은 글자. bAlert면 빨간 테두리·글자
+	struct FPromptSpec
+	{
+		bool bKeyE = false;
+		bool bMouse = false;
+		TArray<UTexture2D*, TInlineAllocator<3>> Icons;
+		FText Label;
+		bool bAlert = false;
+		bool IsEmpty() const { return !bKeyE && !bMouse && Icons.Num() == 0 && Label.IsEmpty(); }
+		FString Signature() const;
+	};
+	void ApplyPromptSpec(const FPromptSpec& Spec);
+
+	// ── 조준점 바꾸기 (다른 게임들의 히트마커처럼) ──
+	// 못 결과·접합 실패: 조준점 자리에 초록 ✓ / 빨강 ✗ 가 톡 떴다 사라진다. 실패 이유는 아래 칩에 짧게
+	UPROPERTY(Transient)
+	TObjectPtr<class UImage> CrosshairMark;
+
+	TWeakObjectPtr<class UImage> CrosshairDot;
+	FLinearColor CrosshairDotColor = FLinearColor::White;
+	FVector2D CrosshairDotSize = FVector2D(6.f, 6.f);
+
+	double ResultShownTime = -1000.0;
+	double LastSeenNailShotTime = -1.0;
+	bool bResultSuccess = false;
+	bool bResultMarkShown = false;
+	FText ResultReason;
+	void ShowResultBadge(bool bSuccess, const FText& Reason);
+	void UpdateResultBadge();
+
+	// 조준점 상태: 평소(흰 점) / 대상 조준(주황, 조금 큼) / 잘못 조준(빨강) / 숨김(✓·✗ 표시 중)
+	enum class ECrosshairState : uint8 { Normal, Target, Alert, Hidden };
+	ECrosshairState CrosshairState = ECrosshairState::Normal;
+	bool bCrosshairStateApplied = false;
+	void SetCrosshairState(ECrosshairState NewState);
+
+	// 화면 위쪽 가운데 파도·돌풍 경고 칩
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> HazardWaveChip;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> HazardWindChip;
+
+	// ── 탄창 패널 (오른쪽 아래, FPS 게임처럼) ──
+	// 본드건·네일건을 들면 나타난다: [총 아이콘] 큰 탄창 숫자 / 용량, 아래 [아이템 아이콘] 예비 탄약
+	void CreateAmmoPanel();
+	void UpdateAmmoPanel(float DeltaTime);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> AmmoPanel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UImage> AmmoGunIcon;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UImage> AmmoReserveIcon;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AmmoMagText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AmmoCapText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AmmoReserveText;
+
+	float AmmoAlpha = 0.f;
+	int32 LastAmmoKind = -1;		// 0 = 본드건, 1 = 네일건
+	int32 LastAmmoMag = -1;
+	int32 LastAmmoCap = -1;
+	int32 LastAmmoReserve = -1;
+	float AmmoPunch = 0.f;			// 탄창 숫자가 바뀔 때 톡 튀는 정도
+
+	// 화면 오른쪽 아래 모서리에서 떨어진 거리
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Ammo")
+	FVector2D AmmoPanelMargin = FVector2D(32.f, 32.f);
+
+	// 이 비율 이하로 남으면 탄창 숫자를 주황으로
+	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Ammo", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float AmmoLowFraction = 0.25f;
+
+	// 인벤토리(기본 + 배낭)에 있는 예비 탄약: 본드는 남은 양 합계, 못은 개수 합계
+	int32 CountReserve(bool bNail) const;
+
+	// 빈 탄창일 때 2·3번 칸 테두리를 빨갛게 깜빡인다
+	TWeakObjectPtr<class UBorder> BondSlotBG;
+	TWeakObjectPtr<class UBorder> NailSlotBG;
+	FSlateBrush BondSlotBrush;
+	FSlateBrush NailSlotBrush;
+	void UpdateEmptyFlash(class UBorder* Background, const FSlateBrush& Original, bool bFlash, bool& bWasFlashing);
+	bool bBondSlotFlashing = false;
+	bool bNailSlotFlashing = false;
+
+	// ── 테두리 같이 흐리기 ──
+	// 둥근 상자(RoundedBox)의 테두리는 RenderOpacity를 따르지 않아서, 흐려질 때 아이콘보다 늦게 사라진다.
+	// 그래서 테두리 색의 알파도 같은 값으로 직접 줄인다 (손 슬롯 바, 스태미나 바, 탄창 패널)
+	struct FOutlineFade
+	{
+		TWeakObjectPtr<UWidget> Widget;
+		float BaseAlpha = 1.f;
+	};
+	struct FOutlineGroup
+	{
+		TArray<FOutlineFade> Items;
+		float AppliedAlpha = 1.f;
+	};
+	void CollectOutlines(UWidget* Root, FOutlineGroup& Group);
+	void ApplyOutlineAlpha(FOutlineGroup& Group, float Alpha);
+
+	FOutlineGroup QuickbarOutlines;
+	FOutlineGroup StaminaOutlines;
+	FOutlineGroup AmmoOutlines;
+
+	// 조준점에서 아래로 떨어진 거리와 키캡·글자 크기
 	UPROPERTY(EditDefaultsOnly, Category = "SO|HUD|Prompt")
 	float PromptChipOffsetY = 64.f;
 
@@ -424,7 +529,6 @@ private:
 	// 손(키 4·5)에 든 아이템의 DT_Item 데이터 (본드·못 충전 안내용)
 	const struct FSOItemData* GetHeldItemData() const;
 
-	static FText GetNailShotResultText(ESONailShotResult Result);
 
 	TWeakObjectPtr<class USONailGunComponent> NailGun;
 };

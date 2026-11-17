@@ -10,15 +10,23 @@
 #include "Engine/Texture2D.h"
 #include "../SOInventory/SOInventoryComponent.h"
 #include "../SOInventory/SOInventoryTypes.h"
+#include "UObject/ConstructorHelpers.h"
+
+USOBackpackPanelWidget::USOBackpackPanelWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	// 아이콘 없는 아이템용 대체 아이콘 (HUD와 같은 T_Icon_ItemUnknown)
+	static ConstructorHelpers::FObjectFinder<UTexture2D> UnknownIcon(
+		TEXT("/Game/Stick_On/UI/Icons/T_Icon_ItemUnknown.T_Icon_ItemUnknown"));
+	if (UnknownIcon.Succeeded())
+	{
+		FallbackItemIcon = UnknownIcon.Object;
+	}
+}
 
 void USOBackpackPanelWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-
-	if (!FallbackItemIcon)
-	{
-		FallbackItemIcon = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture"));
-	}
 
 	// 닫힌 상태로 시작. 패널 바깥(어둡게 칠한 영역)은 클릭을 막지 않는다
 	SetVisibility(ESlateVisibility::Collapsed);
@@ -58,13 +66,13 @@ void USOBackpackPanelWidget::NativeDestruct()
 
 void USOBackpackPanelWidget::SetInventory(USOInventoryComponent* InInventory, const FText& InTitle, const FText& InOwnerName)
 {
-	if (TXT_Title)
+	// 제목·주인 이름은 쓰지 않는다 (배낭 아이콘과 칸 수만 보여 준다). InTitle·InOwnerName은 호환용으로만 남김
+	for (UTextBlock* Text : { TXT_Title.Get(), TXT_Owner.Get() })
 	{
-		TXT_Title->SetText(InTitle);
-	}
-	if (TXT_Owner)
-	{
-		TXT_Owner->SetText(InOwnerName);
+		if (Text)
+		{
+			Text->SetVisibility(ESlateVisibility::Collapsed);
+		}
 	}
 
 	if (Inventory.Get() != InInventory)
@@ -134,6 +142,7 @@ void USOBackpackPanelWidget::Refresh()
 				{
 					continue;
 				}
+				SlotWidget->SetShowItemName(true); // 배낭에서는 아이템 이름(한글)도 보인다
 				const int32 ColumnCount = FMath::Max(1, Columns);
 				SlotGrid->AddChildToUniformGrid(SlotWidget, Index / ColumnCount, Index % ColumnCount);
 				SlotWidgets.Add(SlotWidget);
