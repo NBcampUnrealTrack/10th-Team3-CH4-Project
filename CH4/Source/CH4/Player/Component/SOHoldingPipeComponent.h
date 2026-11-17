@@ -48,7 +48,7 @@ protected:
 	void OnRep_GrabPipe();
 
 	UFUNCTION(Server, Reliable)
-	void Server_GrabPipe(FVector TargetLoc, AActor* GrabbedPipe);
+	void Server_GrabPipe(FVector TargetLoc, FRotator TargetRot, AActor* GrabbedPipe);
 
 	UFUNCTION(Server, Reliable)
 	void Server_ExitPipe();
