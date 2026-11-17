@@ -6,7 +6,7 @@
 
 class UDataTable;
 
-// 태그 붙은 TargetPoint 중에서 위치 랜덤 선택
+// 그룹 태그 붙은 TargetPoint 중에서 위치 랜덤 선택
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class CH4_API USOResourceSpawnerComponent : public UActorComponent
 {
@@ -15,9 +15,9 @@ class CH4_API USOResourceSpawnerComponent : public UActorComponent
 public:
 	USOResourceSpawnerComponent();
 
-	// 이전 배치 지우고 새로 배치. 수량 못 맞추면 false
+	// 이전 배치 지우고 그룹마다 새로 배치. 개수 못 맞추면 false
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Resource")
-	bool SpawnResources(int32 MatchId, int32 TotalCount);
+	bool SpawnResources(int32 MatchId);
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Resource")
 	void ClearResources();
@@ -32,9 +32,11 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Resource")
 	FName SpawnPointTag = TEXT("ResourceSpawn");
 
-private:
-	bool PickClasses(int32 TotalCount, FRandomStream& Stream, TArray<UClass*>& OutClasses) const;
+	// 그룹 태그 접두사. 예) RG_Z1_Street
+	UPROPERTY(EditAnywhere, Category = "Resource")
+	FString GroupTagPrefix = TEXT("RG_");
 
+private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AActor>> Resources;
 };

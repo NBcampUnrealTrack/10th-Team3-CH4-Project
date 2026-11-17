@@ -11,6 +11,7 @@
 #include "InputMappingContext.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Components/CapsuleComponent.h"
+#include "Net/UnrealNetwork.h"
 
 #include "SOInventory/SOInventoryComponent.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
@@ -246,6 +247,13 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 				&ASOPlayerCharacter::HandleEquipSlotInput, KeyIndex);
 		}
 	}
+}
+
+void ASOPlayerCharacter::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(ASOPlayerCharacter, CurrentAnimSpeed);
 }
 
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
@@ -562,19 +570,17 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 	// 빈손: 등반 (파이프 잡기)
 	if (InValue.Get<bool>())
 	{
-		if(HoldingPipeComp->TryGrab())
+		if(HoldingPipeComp->TryGrab()&& !ParkourComp->GetbIsGrabbed())
 		{
-			if(!ParkourComp->GetbIsGrabbed())
+			ASOPlayerState* SOPS = GetPlayerState<ASOPlayerState>();
+			if (SOPS->GetbCanRun())
 			{
-				ASOPlayerState* SOPS = GetPlayerState<ASOPlayerState>();
-				if (SOPS->GetbCanRun())
-				{
-					SOPS->SetbIsClimb(true);
-					StopJumping();
-					//HoldingPipeComp->GrabPipe();
-					SetState(ECurrentPlayerState::HoldingPipe);
-					SOPS->StartDrain(1.0f);
-				}
+				SOPS->SetbIsClimb(true);
+				StopJumping();
+				//HoldingPipeComp->GrabPipe();
+				SetState(ECurrentPlayerState::HoldingPipe);
+				
+				SOPS->StartDrain(1.0f);
 			}
 		}
 	}
@@ -582,6 +588,7 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 	{
 		if (CharacterState == ECurrentPlayerState::HoldingPipe)
 		{
+			
 			return;
 		}
 	}

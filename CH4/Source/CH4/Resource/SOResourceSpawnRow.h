@@ -4,7 +4,7 @@
 #include "Engine/DataTable.h"
 #include "SOResourceSpawnRow.generated.h"
 
-// 자원 종류별 개수·확률. 전체 수량은 TotalResourceCount
+// 그룹마다 배치할 개수. 위치는 그룹 태그 TargetPoint 중 랜덤
 USTRUCT(BlueprintType)
 struct FSOResourceSpawnRow : public FTableRowBase
 {
@@ -13,14 +13,14 @@ struct FSOResourceSpawnRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Resource")
 	TSoftClassPtr<AActor> ResourceClass;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Resource", meta = (ClampMin = "0"))
-	float Weight = 1.f;
+	// TargetPoint 태그에서 접두사 뺀 이름
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Resource")
+	FName Group;
 
-	// 판마다 무조건 배치할 개수
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Resource", meta = (ClampMin = "0"))
-	int32 MinCount = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Resource", meta = (ClampMin = "1"))
+	int32 Count = 1;
 
-	// 0이면 제한 없음
+	// 줍기 아이템 묶음 수량. 0이면 기본값
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Resource", meta = (ClampMin = "0"))
-	int32 MaxCount = 0;
+	int32 Quantity = 0;
 };

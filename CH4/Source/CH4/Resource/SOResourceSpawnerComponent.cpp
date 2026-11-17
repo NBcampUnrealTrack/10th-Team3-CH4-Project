@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Resource/SOResourceSpawnRow.h"
+#include "SOItem/SOPickupItem.h"
 #include "SOLogChannels.h"
 
 USOResourceSpawnerComponent::USOResourceSpawnerComponent()
@@ -12,65 +13,103 @@ USOResourceSpawnerComponent::USOResourceSpawnerComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
-bool USOResourceSpawnerComponent::SpawnResources(int32 MatchId, int32 TotalCount)
+bool USOResourceSpawnerComponent::SpawnResources(int32 MatchId)
 {
 	ClearResources();
 
 	UWorld* World = GetWorld();
-	if (!World || TotalCount <= 0)
+	if (!World)
 	{
+		return false;
+	}
+
+	if (!SpawnEntries)
+	{
+		UE_LOG(LogSOLevel, Error, TEXT("No spawn table on %s"), *GetNameSafe(GetOwner()));
 		return false;
 	}
 
 	// 표가 비어 있으면 배치 안 함
-	if (SpawnEntries && SpawnEntries->GetRowMap().IsEmpty())
+	if (SpawnEntries->GetRowMap().IsEmpty())
 	{
 		UE_LOG(LogSOLevel, Log, TEXT("%s is empty, no resources spawned"), *GetNameSafe(SpawnEntries));
-		return false;
-	}
-
-	TArray<ATargetPoint*> SpawnPoints;
-	for (TActorIterator<ATargetPoint> It(World); It; ++It)
-	{
-		if (It->ActorHasTag(SpawnPointTag))
-		{
-			SpawnPoints.Add(*It);
-		}
-	}
-
-	if (SpawnPoints.Num() < TotalCount)
-	{
-		UE_LOG(LogSOLevel, Error, TEXT("Not enough spawn points: %d/%d (tag %s)"), SpawnPoints.Num(), TotalCount, *SpawnPointTag.ToString());
 		return false;
 	}
 
 	const int32 Seed = FMath::Rand();
 	FRandomStream Stream(Seed);
 
-	TArray<UClass*> Classes;
-	if (!PickClasses(TotalCount, Stream, Classes))
+	TMap<FName, TArray<ATargetPoint*>> Groups;
+	for (TActorIterator<ATargetPoint> It(World); It; ++It)
 	{
-		return false;
-	}
-
-	for (int32 Index = SpawnPoints.Num() - 1; Index > 0; --Index)
-	{
-		SpawnPoints.Swap(Index, Stream.RandRange(0, Index));
-	}
-
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-
-	for (int32 Index = 0; Index < TotalCount; ++Index)
-	{
-		if (AActor* Resource = World->SpawnActor<AActor>(Classes[Index], SpawnPoints[Index]->GetActorTransform(), SpawnParams))
+		if (!It->ActorHasTag(SpawnPointTag))
 		{
-			Resources.Add(Resource);
+			continue;
+		}
+
+		for (const FName& Tag : It->Tags)
+		{
+			FString GroupName = Tag.ToString();
+			if (GroupName.RemoveFromStart(GroupTagPrefix))
+			{
+				Groups.FindOrAdd(FName(*GroupName)).Add(*It);
+			}
 		}
 	}
 
-	UE_LOG(LogSOLevel, Log, TEXT("Match %d: spawned %d/%d resources (seed %d)"), MatchId, Resources.Num(), TotalCount, Seed);
-	return Resources.Num() == TotalCount;
+	for (TPair<FName, TArray<ATargetPoint*>>& Group : Groups)
+	{
+		TArray<ATargetPoint*>& Points = Group.Value;
+		for (int32 Index = Points.Num() - 1; Index > 0; --Index)
+		{
+			Points.Swap(Index, Stream.RandRange(0, Index));
+		}
+	}
+
+	int32 ExpectedCount = 0;
+	SpawnEntries->ForeachRow<FSOResourceSpawnRow>(TEXT("ResourceSpawn"),
+		[this, World, &Groups, &ExpectedCount](const FName& RowName, const FSOResourceSpawnRow& Row)
+		{
+			ExpectedCount += Row.Count;
+
+			UClass* ResourceClass = Row.ResourceClass.LoadSynchronous();
+			if (!ResourceClass)
+			{
+				UE_LOG(LogSOLevel, Warning, TEXT("Row %s has no class"), *RowName.ToString());
+				return;
+			}
+
+			TArray<ATargetPoint*>* Points = Groups.Find(Row.Group);
+			const int32 PointCount = Points ? Points->Num() : 0;
+			if (PointCount < Row.Count)
+			{
+				UE_LOG(LogSOLevel, Error, TEXT("Row %s: not enough spawn points in %s (%d/%d)"), *RowName.ToString(), *Row.Group.ToString(), PointCount, Row.Count);
+			}
+
+			// 같은 그룹 쓰는 행끼리 위치 안 겹침
+			const int32 SpawnCount = FMath::Min(PointCount, Row.Count);
+			for (int32 Index = 0; Index < SpawnCount; ++Index)
+			{
+				const FTransform SpawnTransform = Points->Pop()->GetActorTransform();
+				AActor* Resource = World->SpawnActorDeferred<AActor>(ResourceClass, SpawnTransform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+				if (!Resource)
+				{
+					continue;
+				}
+
+				ASOPickupItem* Pickup = Cast<ASOPickupItem>(Resource);
+				if (Pickup && Row.Quantity > 0)
+				{
+					Pickup->SetQuantity(Row.Quantity);
+				}
+
+				Resource->FinishSpawning(SpawnTransform);
+				Resources.Add(Resource);
+			}
+		});
+
+	UE_LOG(LogSOLevel, Log, TEXT("Match %d: spawned %d/%d resources (seed %d)"), MatchId, Resources.Num(), ExpectedCount, Seed);
+	return Resources.Num() == ExpectedCount;
 }
 
 void USOResourceSpawnerComponent::ClearResources()
@@ -96,86 +135,4 @@ TArray<AActor*> USOResourceSpawnerComponent::GetResources() const
 		}
 	}
 	return ValidResources;
-}
-
-bool USOResourceSpawnerComponent::PickClasses(int32 TotalCount, FRandomStream& Stream, TArray<UClass*>& OutClasses) const
-{
-	if (!SpawnEntries)
-	{
-		UE_LOG(LogSOLevel, Error, TEXT("No spawn table on %s"), *GetNameSafe(GetOwner()));
-		return false;
-	}
-
-	struct FEntry
-	{
-		UClass* Class = nullptr;
-		float Weight = 0.f;
-		int32 MaxCount = 0;
-		int32 Count = 0;
-	};
-
-	TArray<FEntry> Entries;
-	SpawnEntries->ForeachRow<FSOResourceSpawnRow>(TEXT("ResourceSpawn"),
-		[&Entries, &OutClasses](const FName& RowName, const FSOResourceSpawnRow& Row)
-		{
-			UClass* ResourceClass = Row.ResourceClass.LoadSynchronous();
-			if (!ResourceClass)
-			{
-				UE_LOG(LogSOLevel, Warning, TEXT("Row %s has no class"), *RowName.ToString());
-				return;
-			}
-
-			FEntry& Entry = Entries.AddDefaulted_GetRef();
-			Entry.Class = ResourceClass;
-			Entry.Weight = Row.Weight;
-			Entry.MaxCount = Row.MaxCount;
-			for (int32 Index = 0; Index < Row.MinCount; ++Index)
-			{
-				OutClasses.Add(ResourceClass);
-				++Entry.Count;
-			}
-		});
-
-	if (OutClasses.Num() > TotalCount)
-	{
-		UE_LOG(LogSOLevel, Error, TEXT("MinCount sum %d exceeds total %d"), OutClasses.Num(), TotalCount);
-		return false;
-	}
-
-	while (OutClasses.Num() < TotalCount)
-	{
-		float TotalWeight = 0.f;
-		for (const FEntry& Entry : Entries)
-		{
-			if (Entry.Weight > 0.f && (Entry.MaxCount <= 0 || Entry.Count < Entry.MaxCount))
-			{
-				TotalWeight += Entry.Weight;
-			}
-		}
-
-		if (TotalWeight <= 0.f)
-		{
-			UE_LOG(LogSOLevel, Error, TEXT("Can't fill %d resources (filled %d)"), TotalCount, OutClasses.Num());
-			return false;
-		}
-
-		float Roll = Stream.FRandRange(0.f, TotalWeight);
-		for (FEntry& Entry : Entries)
-		{
-			if (Entry.Weight <= 0.f || (Entry.MaxCount > 0 && Entry.Count >= Entry.MaxCount))
-			{
-				continue;
-			}
-
-			Roll -= Entry.Weight;
-			if (Roll <= 0.f)
-			{
-				OutClasses.Add(Entry.Class);
-				++Entry.Count;
-				break;
-			}
-		}
-	}
-
-	return true;
 }

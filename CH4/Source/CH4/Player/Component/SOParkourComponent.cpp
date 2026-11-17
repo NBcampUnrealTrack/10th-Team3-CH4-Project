@@ -5,7 +5,10 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Net/UnrealNetwork.h"
+#include "Player/Animation/SOAnimInstance.h"
 
 
 USOParkourComponent::USOParkourComponent()
@@ -115,15 +118,19 @@ void USOParkourComponent::GrabTrace()
 			FVector Origin, BoxExtent;
 			HitActor->GetActorBounds(false, Origin, BoxExtent);
 
-			float GrabHeight = (Origin.Z + BoxExtent.Z) - OwnerActor->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 5.0f;
+			float GrabHeight = (Origin.Z + BoxExtent.Z) - OwnerActor->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 
-			FVector GrabOffset = ForwardVec * 50.0f;
+			FVector GrabOffset = ForwardVec * 10.0f;
 			TargetGrabLocation = FVector(WallHit.ImpactPoint.X - GrabOffset.X, WallHit.ImpactPoint.Y - GrabOffset.Y, GrabHeight);
 
 			TargetGrabRotation = (WallHit.ImpactNormal * -1.0f).Rotation();
 
 			OwnerActor->GetCharacterMovement()->StopMovementImmediately();
 			OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_None);
+			if (OwnerActor->bUseControllerRotationYaw)
+			{
+				OwnerActor->bUseControllerRotationYaw = false;
+			}
 
 			bIsGrabbed = true;
 
@@ -169,6 +176,10 @@ void USOParkourComponent::DetachLedge()
 		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 
 		World->GetTimerManager().ClearTimer(GrabTransitionTimerHandle);
+		if (!OwnerActor->bUseControllerRotationYaw)
+		{
+			OwnerActor->bUseControllerRotationYaw = true;
+		}
 
 		if (!OwnerActor->HasAuthority())
 		{
