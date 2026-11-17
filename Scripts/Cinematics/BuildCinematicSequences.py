@@ -9,8 +9,17 @@
 - 이미 있는 시퀀스는 건드리지 않는다. 다시 만들려면 $env:CINE_REBUILD='1' (손으로 고친 내용은 사라진다).
 - 쓰나미 벽, 조명탄 불꽃, 공사장 바닥은 회색 기본 도형 임시물이다.
 """
+import math
 import os
+import sys
 import unreal
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import flare_trail as FT  # noqa: E402
+
+# 지금 좌표·옥상 조명탄(RooftopFlare)은 그레이박스 기준. 그레이박스에서는 시네마틱을 쓰지 않고,
+# 팀원이 만든 실제 맵으로 옮길 때 이 경로와 좌표(카메라·인부·헬기 위치)를 다시 맞춘다
+MAP_PATH = '/Game/Stick_On/Maps/L_ClimbGraybox'
 
 SEQ_DIR = '/Game/Stick_On/Cinematics/Sequences'
 ANIM = '/Game/Stick_On/Cinematics/Animations/'
@@ -22,6 +31,16 @@ IDLE = '/Game/StylizedArmyPackA/Soldiers_Animations/Idle'
 HELI_MESH = '/Game/Fab/Low_Poly_Helicopter/low_poly_helicopter/SkeletalMeshes/low_poly_helicopter'
 HELI_ANIM = '/Game/Fab/Low_Poly_Helicopter/low_poly_helicopter/SkeletalMeshes/low_poly_helicopter_Anim'
 FLARE_MESH = '/Game/Fab/Handheld_Flare/the_flare/StaticMeshes/the_flare'
+FLARE_FX_BP = '/Game/Stick_On/Cinematics/FX/BP_SOFlareHandFire'  # 연기 없는 불꽃 (연기는 Flare_Smoke 가 월드에서)
+# the_flare 메시(로컬 단위)의 두 끝. 길이 약 15.5cm 로 대각선으로 누워 있다.
+# 맵 옥상 조명탄(4배)과 같은 크기로 손에 들고, 둥근 끝(CAP)에서 불꽃·연기가 나온다
+FLARE_CAP = (-5.3, 1.69, 4.85)
+FLARE_BASE = (5.71, -1.39, -5.66)
+FLARE_SCALE = 4.0
+FLARE_GRIP = 0.25  # 바닥 끝에서 25% 지점을 손에 쥔다
+SMOKE_MESH = '/Game/Stick_On/Cinematics/FX/SM_SOFlareSmokePuffs'
+TRAIL_SMOKE_MAT = '/Game/Stick_On/Cinematics/FX/M_SOFlareTrailSmoke'  # BuildFlareFX.py
+ROOFTOP_FLARE_LABEL = 'RooftopFlare'  # 맵에 놓인 조명탄. 인부가 집어 든 것으로 보이도록 시퀀스 동안 숨긴다
 CUBE = '/Engine/BasicShapes/Cube'
 SPHERE = '/Engine/BasicShapes/Sphere'
 CON = '/Game/Construction_VOL1/Meshes/'
@@ -108,7 +127,7 @@ def static_actor(seq, label, mesh, seconds):
 
 
 def transform(binding, seconds, keys, scale=(1, 1, 1)):
-    """keys: [(sec, (x,y,z), yaw[, pitch[, interp]])]"""
+    """keys: [(sec, (x,y,z), yaw[, pitch[, interp[, roll]]])]"""
     tr = binding.add_track(unreal.MovieScene3DTransformTrack)
     sec = tr.add_section()
     sec.set_range(0, f(seconds).value)
@@ -117,10 +136,11 @@ def transform(binding, seconds, keys, scale=(1, 1, 1)):
         t, loc, yaw = k[0], k[1], k[2]
         pitch = k[3] if len(k) > 3 else 0.0
         interp = k[4] if len(k) > 4 else AUTO
+        roll = k[5] if len(k) > 5 else 0.0
         fr = f(t)
         for i, v in enumerate(loc):
             ch[i].add_key(fr, float(v), interpolation=interp)
-        ch[3].add_key(fr, 0.0, interpolation=interp)
+        ch[3].add_key(fr, float(roll), interpolation=interp)
         ch[4].add_key(fr, float(pitch), interpolation=interp)
         ch[5].add_key(fr, float(yaw), interpolation=interp)
     for i, v in enumerate(scale):
@@ -175,9 +195,17 @@ def look(cam, target):
     return r.yaw, r.pitch
 
 
-def camera(seq, label, seconds, shots):
-    """shots: [(sec, cam_pos, look_target)] -> 카메라 하나, 위치/시선 키"""
+def camera(seq, label, seconds, shots, focus=None, aperture=5.6):
+    """shots: [(sec, cam_pos, look_target)] -> 카메라 하나, 위치/시선 키
+    초점: 기본은 첫 키의 카메라~바라보는 대상 거리 (4차 리뷰: 기본 초점이 먼 곳이라 인물이 흐렸음)"""
     b, t = spawnable(seq, unreal.CineCameraActor, label, seconds)
+    cc = t.get_editor_property('camera_component')
+    fs = cc.get_editor_property('focus_settings')
+    fs.set_editor_property('focus_method', unreal.CameraFocusMethod.MANUAL)
+    d = focus or unreal.Vector(*shots[0][1]).distance(unreal.Vector(*shots[0][2]))
+    fs.set_editor_property('manual_focus_distance', float(d))
+    cc.set_editor_property('focus_settings', fs)
+    cc.set_editor_property('current_aperture', float(aperture))
     keys = []
     for s, pos, tgt in shots:
         yaw, pitch = look(pos, tgt)
@@ -204,6 +232,143 @@ def fade(seq, seconds, keys):
     ch = sec.get_all_channels()[0]
     for t, v in keys:
         ch.add_key(f(t), float(v))
+
+
+_CHAINS = {}
+
+
+def bone_cs(mesh, anim, bone, t):
+    """애니메이션 t 초에서 bone 의 컴포넌트 공간 트랜스폼"""
+    key = (mesh.get_path_name(), bone)
+    if key not in _CHAINS:
+        mod = unreal.SkeletonModifier()
+        mod.set_skeletal_mesh(mesh)
+        chain = []
+        b = bone
+        while b and str(b) != 'None':
+            chain.append(str(b))
+            b = mod.get_parent_name(b)
+        _CHAINS[key] = chain
+    chain = _CHAINS[key]
+    xf = unreal.Transform()
+    for name in reversed(chain):
+        xf = unreal.AnimationLibrary.get_bone_pose_for_time(anim, name, t, False).multiply(xf)
+    return xf
+
+
+def rot_between(a, b):
+    """방향 a 를 b 로 돌리는 Quat"""
+    a = unreal.Vector(*a).normal()
+    b = unreal.Vector(*b).normal()
+    d = max(-1.0, min(1.0, a.dot(b)))
+    ax = a.cross(b)
+    if ax.length() < 1e-6:
+        ax = unreal.Vector(0, 0, 1) if abs(a.z) < 0.9 else unreal.Vector(1, 0, 0)
+    ax = ax.normal()
+    h = math.acos(d) / 2
+    return unreal.Quat(ax.x * math.sin(h), ax.y * math.sin(h), ax.z * math.sin(h), math.cos(h))
+
+
+def flare_grip(worker_mesh, raise_anim):
+    """조명탄을 들어 올린 순간 손(hand_l)에서 조명탄이 똑바로 위를 향하도록 하는 소켓 기준 위치·회전"""
+    L = unreal.AnimationLibrary.get_sequence_length(raise_anim)
+    best = max((bone_cs(worker_mesh, raise_anim, 'hand_l', L * i / 40) for i in range(41)), key=lambda x: x.translation.z)
+    up_in_hand = best.rotation.unrotate_vector(unreal.Vector(0, 0, 1))
+    axis = [FLARE_CAP[i] - FLARE_BASE[i] for i in range(3)]
+    q = rot_between(axis, (up_in_hand.x, up_in_hand.y, up_in_hand.z))
+    grip = unreal.Vector(*[(FLARE_BASE[i] + (FLARE_CAP[i] - FLARE_BASE[i]) * FLARE_GRIP) * FLARE_SCALE for i in range(3)])
+    loc = q.rotate_vector(grip) * -1.0
+    r = q.rotator()
+    say('flare grip: hand peak z=%.0f loc=%s rot=%s' % (best.translation.z, loc, r))
+    return (loc.x, loc.y, loc.z), r
+
+
+def clip_weights(clips, blend, t):
+    """anims() 와 같은 배치에서 t 초에 재생 중인 [(asset, 애니 시간, 가중치)]"""
+    smooth = lambda x: x * x * (3 - 2 * x)
+    res, last = [], len(clips) - 1
+    for i, c in enumerate(clips):
+        opt = c[3] if len(c) > 3 else {}
+        s = c[1] - (blend / 2 if i > 0 else 0)
+        e = c[2] + (blend / 2 if i < last else 0)
+        if not (s <= t <= e):
+            continue
+        w = 1.0
+        if i > 0 and t < s + blend:
+            w *= smooth((t - s) / blend)
+        if i < last and t > e - blend:
+            w *= smooth((e - t) / blend)
+        res.append((c[0], (t - s) * opt.get('rate', 1.0), w))
+    return res
+
+
+def flare_trail(worker, clips, actor_loc, actor_yaw, grip_loc, grip_rot, seconds):
+    """조명탄 둥근 끝의 월드 궤적을 구워 T_SOFlareTrail 에 넣고, 연기 액터를 놓을 기준점을 돌려준다"""
+    actor_xf = unreal.Transform(location=unreal.Vector(*actor_loc), rotation=unreal.Rotator(roll=0, pitch=0, yaw=actor_yaw))
+    rel = unreal.Transform(location=unreal.Vector(*grip_loc), rotation=grip_rot,
+                           scale=unreal.Vector(FLARE_SCALE, FLARE_SCALE, FLARE_SCALE))
+    cap = unreal.Vector(*FLARE_CAP)
+    cache = {}
+    pts = []
+    for i in range(FT.TRAIL_SAMPLES):
+        t = FT.TRAIL_SECONDS * i / (FT.TRAIL_SAMPLES - 1)
+        acc, wsum = [0.0, 0.0, 0.0], 0.0
+        for asset, at, w in clip_weights(clips, 0.35, min(t, seconds)):
+            if asset not in cache:
+                an = load(asset)
+                cache[asset] = (an, unreal.AnimationLibrary.get_sequence_length(an))
+            an, L = cache[asset]
+            hand = bone_cs(worker, an, 'hand_l', at % L if at > L else at)
+            p = rel.multiply(hand).multiply(actor_xf).transform_location(cap)
+            acc = [acc[0] + p.x * w, acc[1] + p.y * w, acc[2] + p.z * w]
+            wsum += w
+        pts.append([v / max(wsum, 1e-6) for v in acc])
+    lo = [min(p[k] for p in pts) for k in range(3)]
+    hi = [max(p[k] for p in pts) for k in range(3)]
+    anchor = [(lo[k] + hi[k]) / 2 for k in range(3)]
+    half = max((hi[k] - lo[k]) / 2 for k in range(3))
+    say('flare trail: lo=%s hi=%s half=%.0f (limit %.0f)' % ([round(v) for v in lo], [round(v) for v in hi], half, FT.TRAIL_RANGE))
+    for i in range(0, 256, 17):
+        say('   t=%.1f cap=%s' % (FT.TRAIL_SECONDS * i / 255, [round(v) for v in pts[i]]))
+    FT.import_trail([[p[k] - anchor[k] for k in range(3)] for p in pts])
+    return anchor
+
+
+def trail_clock(seq, seconds):
+    """MPC_SOFlareTrail.SeqTime 을 시퀀스 시간과 같게 (연기 머티리얼의 시계)"""
+    tr = SX.add_track(seq, unreal.MovieSceneMaterialParameterCollectionTrack)
+    tr.set_editor_property('mpc', FT.ensure_mpc())
+    sec = tr.add_section()
+    sec.set_range(0, f(seconds).value)
+    sec.add_scalar_parameter_key(FT.TRAIL_PARAM, unreal.FrameNumber(0), 0.0)
+    chs = sec.get_all_channels()
+    for ch in chs:
+        for k in ch.get_keys():
+            ch.remove_key(k)
+        ch.add_key(f(0), 0.0, interpolation=LINEAR)
+        ch.add_key(f(seconds), float(seconds), interpolation=LINEAR)
+    say('trail clock: %d channel(s) %s' % (len(chs), [str(c.channel_name) for c in chs]))
+
+
+def hide_level_actor(seq, label, seconds):
+    """맵에 놓인 액터를 시퀀스 동안 숨긴다 (possessable + visibility). 맵을 못 찾으면 건너뛴다"""
+    try:
+        world = unreal.EditorLevelLibrary.get_editor_world()
+        actor = next((a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor)
+                      if a.get_actor_label() == label), None)
+        if not actor:
+            say('hide: %s not found in map' % label)
+            return
+        b = SX.add_possessable(seq, actor)
+        tr = b.add_track(unreal.MovieSceneVisibilityTrack)
+        sec = tr.add_section()
+        sec.set_range(0, f(seconds).value)
+        ch = sec.get_all_channels()[0]
+        ch.set_default(False)
+        ch.add_key(f(0), False)
+        say('hide: %s hidden during sequence' % label)
+    except Exception as e:
+        say('hide failed (%s)' % e)
 
 
 def attach(binding, parent, seq, socket, seconds):
@@ -340,25 +505,49 @@ def build_escape():
 
     a = skel_actor(seq, 'Worker_A', worker, T)
     transform(a, T, actor_keys([(0, A, 180)]))
-    anims(seq, a, [(ANIM + 'A_RaiseFlare', 0, 6), (ANIM + 'A_HelicopterWave', 6, 11), (ANIM + 'A_Cheering', 11, T)])
+    a_clips = [(ANIM + 'A_RaiseFlare', 0, 6), (ANIM + 'A_HelicopterWave', 6, 11), (ANIM + 'A_Cheering', 11, T)]
+    anims(seq, a, a_clips)
 
     b = skel_actor(seq, 'Worker_B', worker, T)
     transform(b, T, actor_keys([(0, B, 180)]))
-    anims(seq, b, [(IDLE, 0, 6), (ANIM + 'A_HelicopterWave', 6, 11), (ANIM + 'A_Cheering', 11, T)])
+    # B 는 A 와 같은 동작을 같은 타이밍에 하지 않는다 (인트로 리뷰 "둘이 똑같음"과 같은 문제 예방):
+    # 조명탄에 놀람 -> 헬기 오는 바다 쪽을 가리킴 -> A 보다 늦게, 조금 느리게 손 흔들기 -> A 보다 먼저 환호
+    anims(seq, b, [(IDLE, 0, 1.2), (ANIM + 'A_StartledReaction', 1.2, 3.4), (ANIM + 'A_PointingForward', 3.4, 6.6),
+                   (ANIM + 'A_HelicopterWave', 6.6, 10.4, {'rate': 0.92}), (ANIM + 'A_Cheering', 10.4, T, {'rate': 0.9})])
 
     # 손에 든 조명탄 (A_RaiseFlare 는 왼손을 든다)
+    # 맵 옥상의 조명탄과 같은 메시·크기(4배)로 손에 쥔다. 바닥 쪽을 쥐고, 들어 올린 순간 둥근 끝이 위를 향한다
     fl = static_actor(seq, 'Flare_Hand', load(FLARE_MESH), T)
     if attach(fl, a, seq, 'hand_l', T):
-        transform(fl, T, [(0, (0, 0, 0), 0)])
+        gl, gr = flare_grip(worker, load(ANIM + 'A_RaiseFlare'))
+        transform(fl, T, [(0, gl, gr.yaw, gr.pitch, AUTO, gr.roll)], scale=(FLARE_SCALE,) * 3)
+        # 4차 리뷰: 손에 붙인 연기는 손을 흔들면 기둥째 따라 움직였다.
+        # 연기는 손에서 떼어 월드에 두고, 덩어리마다 '태어난 순간의 조명탄 끝 위치'에서 올라가게 한다
+        anchor = flare_trail(worker, a_clips, A, 180 + MESH_YAW, gl, gr, T)
+        sm, sm_t = spawnable(seq, unreal.StaticMeshActor, 'Flare_Smoke', T)
+        sm_c = sm_t.get_editor_property('static_mesh_component')
+        sm_c.set_editor_property('mobility', unreal.ComponentMobility.MOVABLE)
+        sm_c.set_static_mesh(load(SMOKE_MESH))
+        sm_c.set_material(0, load(TRAIL_SMOKE_MAT))
+        sm_c.set_editor_property('cast_shadow', False)
+        transform(sm, T, [(0, anchor, 0)])
+        trail_clock(seq, T)
     else:
-        transform(fl, T, [(0, (A[0], A[1] - 40, ROOF + 100), 0)])
+        transform(fl, T, [(0, (A[0], A[1] - 40, ROOF + 100), 0)], scale=(FLARE_SCALE,) * 3)
+    # 맵에 놓인 조명탄은 인부가 집어 든 것이므로 시퀀스 동안 숨긴다
+    hide_level_actor(seq, ROOFTOP_FLARE_LABEL, T)
 
-    # 발사된 불꽃 (임시 구)
-    shot = static_actor(seq, 'TEMP_FlareShot', load(SPHERE), T)
-    transform(shot, T, [(0, (A[0], A[1], ROOF - 500), 0), (2.4, (A[0], A[1], ROOF - 500), 0, 0, CONST),
-                        (2.5, (A[0], A[1] - 30, ROOF + 200), 0), (5, (A[0] - 300, A[1] - 100, ROOF + 3000), 0)],
-              scale=(0.3, 0.3, 0.3))
+    # 타는 불꽃·연기·불티·붉은 빛 (BuildFlareFX.py 로 생성). 조명탄 둥근 끝(CAP)에 붙인다.
+    # 부모(조명탄)가 4배라 이펙트는 1/4 로 되돌린다. 연기·불꽃은 월드 위쪽으로 움직인다
+    fx_bp = load(FLARE_FX_BP)
+    if fx_bp:
+        fx, _ = spawnable(seq, fx_bp.generated_class(), 'Flare_FX', T)
+        if attach(fx, fl, seq, '', T):
+            transform(fx, T, [(0, FLARE_CAP, 0)], scale=(1 / FLARE_SCALE,) * 3)
+        else:
+            transform(fx, T, [(0, (A[0], A[1] - 40, ROOF + 130), 0)])
 
+    # 쏘아 올리는 신호탄은 사용하지 않는다 (사용자 결정). 손 조명탄의 붉은 연기 기둥이 신호 역할
     # 구조 헬기: 바다 쪽에서 날아와 옥상 위에 정지
     heli_mesh = load(HELI_MESH)
     # Fab 헬기 메시는 원본 단위가 커서(수 km) 기체 길이 약 14m 로 맞춘다
@@ -366,21 +555,32 @@ def build_escape():
     hs = 1400.0 / max(ext.x * 2, ext.y * 2, 1.0)
     say('heli scale %.5f (mesh %.0f x %.0f cm)' % (hs, ext.x * 2, ext.y * 2))
     heli = skel_actor(seq, 'Rescue_Heli', heli_mesh, T)
+    # 접근(기수 5도 숙임) -> 도착 직전 기수를 들며 감속(-10도) -> 옥상 위 정지 비행(위아래 살짝 흔들림)
     transform(heli, T, [(0, (-12000, 0, 5200), HELI_YAW, 5), (7, (-9000, 0, 5000), HELI_YAW, 5),
-                        (11, (-700, 0, 3900), HELI_YAW, 0), (T, (-500, 0, 3850), HELI_YAW, 0)], scale=(hs, hs, hs))
+                        (9.5, (-1700, 0, 4150), HELI_YAW, 4), (10.5, (-880, 0, 3960), HELI_YAW, -10),
+                        (11.5, (-660, 0, 3890), HELI_YAW, -2), (12.5, (-620, 15, 3915), HELI_YAW, 1),
+                        (13.5, (-600, -10, 3870), HELI_YAW, -1), (14.4, (-590, 10, 3905), HELI_YAW, 0.5),
+                        (T, (-585, 0, 3885), HELI_YAW, 0)], scale=(hs, hs, hs))
     anims(seq, heli, [(HELI_ANIM, 0, T)])
 
-    hand = (A[0] - 10, A[1] - 20, ROOF + 150)
-    c1 = camera(seq, 'Cam01_HandFlare', T, [(0, (40, -230, ROOF + 175), hand), (2, (45, -215, ROOF + 180), hand)])
-    c2 = camera(seq, 'Cam02_ShotUp', T, [(2, (260, -320, ROOF + 30), (A[0], A[1], ROOF + 300)),
-                                         (5, (260, -320, ROOF + 30), (A[0] - 300, A[1] - 100, ROOF + 3000))])
-    c3 = camera(seq, 'Cam03_CityWide', T, [(5, (-6000, -4500, 1500), (0, 0, 4500)), (8, (-5800, -4300, 1550), (0, 0, 4800))])
-    c4 = camera(seq, 'Cam04_HeliArrive', T, [(8, (700, -700, ROOF + 400), (-6000, 0, 4600)),
-                                             (11, (700, -700, ROOF + 400), (-700, 0, 3900))])
-    c5 = camera(seq, 'Cam05_Workers', T, [(11, (-280, 15, ROOF + 160), (150, 15, ROOF + 140)),
-                                          (13, (-250, 15, ROOF + 160), (150, 15, ROOF + 140))])
-    c6 = camera(seq, 'Cam06_CraneOut', T, [(13, (-300, -300, ROOF + 300), (150, 0, ROOF + 50)),
-                                           (T, (-900, -900, ROOF + 1500), (150, 0, ROOF + 50))])
+    # 2차 리뷰: 전체적으로 너무 가까웠음(시네 카메라 35mm 는 화각이 좁다). 4~7m 이상 떨어뜨린다
+    # 컷1: A 정면-왼쪽 약 4.7m 미디엄 샷. 조명탄을 드는 상반신과 피어오르는 연기가 함께 보인다
+    c1 = camera(seq, 'Cam01_HandFlare', T, [(0, (A[0] - 430, A[1] - 210, ROOF + 165), (A[0], A[1] - 20, ROOF + 140)),
+                                            (2, (A[0] - 390, A[1] - 190, ROOF + 165), (A[0], A[1] - 20, ROOF + 145))])
+    # 컷2: 인부들 뒤-옆 약 7m 로우 앵글. 놀라 가리키는 B 와 조명탄을 든 A 를 잡고, 붉은 연기 기둥을 따라 틸트 업
+    c2 = camera(seq, 'Cam02_SmokeUp', T, [(2, (A[0] + 600, A[1] - 420, ROOF + 70), (A[0], 15, ROOF + 170)),
+                                          (5, (A[0] + 640, A[1] - 440, ROOF + 80), (A[0] - 60, A[1], ROOF + 650))])
+    # 컷3: 바다 위 헬기 뒤에서 건물 쪽을 본다. 앞에 헬기, 멀리 옥상의 붉은 연기 기둥 (개선안 2: 이전엔 헬기가 화면 밖)
+    c3 = camera(seq, 'Cam03_CityWide', T, [(5, (-14500, -1800, 5500), (0, 0, 3600)), (8, (-13000, -1500, 5400), (0, 0, 3600))])
+    c4 = camera(seq, 'Cam04_HeliArrive', T, [(8, (900, -900, ROOF + 250), (-6000, 0, 4600)),
+                                             (11, (900, -900, ROOF + 250), (-700, 0, 3900))], focus=1900)
+    # 컷5: 인부 정면 약 7m. 둘이 손 흔들고 환호하는 전신
+    c5 = camera(seq, 'Cam05_Workers', T, [(11, (-520, -260, ROOF + 190), (150, 15, ROOF + 130)),
+                                          (13, (-480, -240, ROOF + 185), (150, 15, ROOF + 130))])
+    # 컷6: 인부 등 뒤에서 크레인 아웃. 인부·옥상·떠 있는 헬기가 한 화면에 (개선안 6)
+    # 4차 리뷰: 헬기와 연기가 화면을 꽉 채웠음 -> 약 2배 멀리서 시작해 더 높이·멀리 빠진다. 거리 변화가 커서 조리개를 조여 전부 선명하게
+    c6 = camera(seq, 'Cam06_CraneOut', T, [(13, (1400, 800, ROOF + 350), (-150, 0, ROOF + 380)),
+                                           (T, (3200, 1800, ROOF + 1800), (-250, 0, ROOF + 450))], focus=2500, aperture=11)
     cut_track(seq, [(c1, 0, 2), (c2, 2, 5), (c3, 5, 8), (c4, 8, 11), (c5, 11, 13), (c6, 13, T)])
     fade(seq, T, [(0, 0), (14, 0), (T, 1)])
     eal.save_loaded_asset(seq)
@@ -391,6 +591,8 @@ try:
     if not eal.does_directory_exist(SEQ_DIR):
         eal.make_directory(SEQ_DIR)
     only = os.environ.get('CINE_ONLY', '')
+    # 맵 액터를 시퀀스에 묶기(숨기기) 위해 시퀀스를 만들기 전에 맵을 연다. 맵은 저장하지 않는다
+    unreal.EditorLoadingAndSavingUtils.load_map(MAP_PATH)
     if only in ('', 'intro'):
         build_intro()
     if only in ('', 'escape'):
