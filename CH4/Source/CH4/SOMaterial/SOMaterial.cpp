@@ -1595,6 +1595,7 @@ void ASOMaterial::OnRep_Material()
 		static_cast<float>(FMath::Clamp(RepState.SampleTime - LastClientSampleTime, 0.02, 0.15));
 
 	bHasClientSample = true;
+	bClientBlendDone = false;
 	LastClientRevision = RepState.StateRevision;
 	LastClientSampleTime = RepState.SampleTime;
 
@@ -1608,7 +1609,9 @@ void ASOMaterial::OnRep_Material()
 
 void ASOMaterial::UpdateClientPose(float DeltaSeconds)
 {
-	if (!bHasClientSample)
+	// 보간이 끝난 판자(고정된 판자, 잠든 판자)는 다음 샘플이 올 때까지 매 프레임 위치를 다시 넣지 않는다.
+	// 클라이언트는 물리를 돌리지 않아서 그사이 판자가 스스로 움직이지 않는다
+	if (!bHasClientSample || bClientBlendDone)
 	{
 		return;
 	}
@@ -1619,6 +1622,7 @@ void ASOMaterial::UpdateClientPose(float DeltaSeconds)
 	const FQuat Rotation = FQuat::Slerp(ClientBlendFrom.GetRotation(), ClientBlendTo.GetRotation(), Alpha);
 	const FVector Location = FMath::Lerp(ClientBlendFrom.GetLocation(), ClientBlendTo.GetLocation(), Alpha);
 	SetMaterialPose(FTransform(Rotation, Location, GetActorScale3D()));
+	bClientBlendDone = Alpha >= 1.0f;
 }
 
 void ASOMaterial::OnMaterialHit(
@@ -1720,13 +1724,25 @@ void ASOMaterial::Tick(float DeltaSeconds)
 			SetActorLocation(GetActorLocation() + TargetGrabPoint - CurrentGrabPoint,true, &MoveHit, ETeleportType::TeleportPhysics);
 			bPreviewBlocked = MoveHit.bBlockingHit;
 
-			const FQuat CurrentRotation = GetActorQuat();
+			// 회전은 초당 180도. 한 번에 3도까지만 돌리고 그때마다 막힘을 검사한다 (벽을 뚫고 돌지 않게).
+			// 프레임이 길면 여러 번 나눠 돌아서, 방장 프레임레이트와 상관없이 같은 속도가 된다
+			constexpr double RotateDegreesPerSecond = 180.0;
+			constexpr double MaxStepDegrees = 3.0;
+			constexpr int32 MaxRotateSubsteps = 4;
 			const FQuat TargetRotation = TargetPose.GetRotation();
-			const double RemainingAngle = CurrentRotation.AngularDistance(TargetRotation);
-			const double StepAngle = FMath::DegreesToRadians(FMath::Min(180.0 * static_cast<double>(DeltaSeconds), 3.0));
+			double RotateBudget = FMath::DegreesToRadians(RotateDegreesPerSecond * static_cast<double>(DeltaSeconds));
 
-			if (RemainingAngle > UE_SMALL_NUMBER && StepAngle > 0.0)
+			for (int32 Substep = 0; Substep < MaxRotateSubsteps && RotateBudget > UE_SMALL_NUMBER; ++Substep)
 			{
+				const FQuat CurrentRotation = GetActorQuat();
+				const double RemainingAngle = CurrentRotation.AngularDistance(TargetRotation);
+				if (RemainingAngle <= UE_SMALL_NUMBER)
+				{
+					break;
+				}
+				const double StepAngle = FMath::Min(RotateBudget, FMath::DegreesToRadians(MaxStepDegrees));
+				RotateBudget -= StepAngle;
+
 				const FQuat NextRotation = FQuat::Slerp(
 					CurrentRotation, TargetRotation,
 					FMath::Min(StepAngle / RemainingAngle, 1.0)).GetNormalized();
@@ -1757,6 +1773,7 @@ void ASOMaterial::Tick(float DeltaSeconds)
 				else
 				{
 					bPreviewBlocked = true;
+					break;
 				}
 			}
 		}

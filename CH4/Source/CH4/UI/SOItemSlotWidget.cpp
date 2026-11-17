@@ -106,10 +106,13 @@ void USOItemSlotWidget::ApplySlotContent(const FInventorySlot* InvSlot, const FS
 		}
 	}
 
+	// 아이템 이름은 배낭 패널에서만 보인다 (손 슬롯 바는 아이콘만)
 	if (UTextBlock* NameText = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Name"))))
 	{
-		NameText->SetText(!bHasItem ? FText::GetEmpty()
+		const bool bShowName = bShowItemName && bHasItem;
+		NameText->SetText(!bShowName ? FText::GetEmpty()
 			: (ItemData && !ItemData->DisplayName.IsEmpty()) ? ItemData->DisplayName : FText::FromName(InvSlot->ItemID));
+		NameText->SetVisibility(bShowName ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	if (UTextBlock* QuantityText = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Quantity"))))

@@ -16,6 +16,7 @@
 #include "../Player/Controller/SOPlayerController.h"
 #include "SOItemSlotWidget.h"
 #include "SOBackpackPanelWidget.h"
+#include "SOUIStyle.h"
 #include "GameFramework/PlayerState.h"
 #include "Components/PanelWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -31,12 +32,23 @@
 #include "UObject/ConstructorHelpers.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
+#include "Components/SizeBox.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 
 namespace
 {
 	constexpr float DirectorSearchInterval = 1.f;
 	constexpr float StaminaEpsilon = 0.05f;
 	constexpr float JoinProgressEpsilon = 0.01f;
+
+	// 생성자에서만 부른다. /Game/Stick_On/UI/Icons/<Name>
+	UTexture2D* FindHudIcon(const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("/Game/Stick_On/UI/Icons/%s.%s"), Name, Name);
+		ConstructorHelpers::FObjectFinder<UTexture2D> Finder(*Path);
+		return Finder.Succeeded() ? Finder.Object : nullptr;
+	}
 
 	// WBP_SOHUD 안의 슬롯 위젯 이름 (기본 슬롯 2칸, 배낭 슬롯 4칸)
 	const FName BaseSlotWidgetNames[] = { TEXT("BaseSlot_0"), TEXT("BaseSlot_1") };
@@ -81,9 +93,10 @@ namespace
 			return;
 		}
 
-		if (UTextBlock* NameText = Cast<UTextBlock>(SlotWidget->GetWidgetFromName(TEXT("TXT_Name"))))
+		// 아이템 이름은 쓰지 않는다 (아이콘만 보고 알아보게)
+		if (UWidget* NameText = SlotWidget->GetWidgetFromName(TEXT("TXT_Name")))
 		{
-			NameText->SetText(DisplayName);
+			NameText->SetVisibility(ESlateVisibility::Collapsed);
 		}
 
 		if (UProgressBar* RemainingBar = Cast<UProgressBar>(SlotWidget->GetWidgetFromName(TEXT("PB_Remaining"))))
@@ -111,6 +124,36 @@ USOHUDWidget::USOHUDWidget(const FObjectInitializer& ObjectInitializer)
 	{
 		ProgressRingMaterial = RingMaterial.Object;
 	}
+
+	// 아이콘 없는 아이템용 대체 아이콘 (점선 상자 + 물음표). 하드 참조라 패키징에도 포함된다
+	static ConstructorHelpers::FObjectFinder<UTexture2D> UnknownIcon(
+		TEXT("/Game/Stick_On/UI/Icons/T_Icon_ItemUnknown.T_Icon_ItemUnknown"));
+	if (UnknownIcon.Succeeded())
+	{
+		FallbackItemIcon = UnknownIcon.Object;
+	}
+
+	// 안내 칩 아이콘 (글자 대신)
+	Icons.MouseLMB = FindHudIcon(TEXT("T_Icon_Mouse_LMB"));
+	Icons.BondAim = FindHudIcon(TEXT("T_Icon_BondAim"));
+	Icons.NailShoot = FindHudIcon(TEXT("T_Icon_NailShoot"));
+	Icons.ArrowRight = FindHudIcon(TEXT("T_Icon_ArrowRight"));
+	Icons.BondGun = FindHudIcon(TEXT("T_Icon_BondGun"));
+	Icons.NailGun = FindHudIcon(TEXT("T_Icon_NailGun"));
+	Icons.Dismantle = FindHudIcon(TEXT("T_Icon_Dismantle"));
+	Icons.Break = FindHudIcon(TEXT("T_Icon_Break"));
+	Icons.Collapse = FindHudIcon(TEXT("T_Icon_Collapse"));
+	Icons.TooFar = FindHudIcon(TEXT("T_Icon_TooFar"));
+	Icons.Rider = FindHudIcon(TEXT("T_Icon_Rider"));
+	Icons.Lock = FindHudIcon(TEXT("T_Icon_Lock"));
+	Icons.Check = FindHudIcon(TEXT("T_Icon_Check"));
+	Icons.Cross = FindHudIcon(TEXT("T_Icon_Cross"));
+	Icons.Wave = FindHudIcon(TEXT("T_Icon_Wave"));
+	Icons.Wind = FindHudIcon(TEXT("T_Icon_Wind"));
+	Icons.MarkCheck = FindHudIcon(TEXT("T_Icon_MarkCheck"));
+	Icons.MarkCross = FindHudIcon(TEXT("T_Icon_MarkCross"));
+	Icons.BondItem = FindHudIcon(TEXT("T_Icon_Bond"));
+	Icons.NailItem = FindHudIcon(TEXT("T_Icon_Nail"));
 }
 
 void USOHUDWidget::NativeConstruct()
@@ -118,11 +161,6 @@ void USOHUDWidget::NativeConstruct()
 	Super::NativeConstruct();
 	ResetCachedState();
 
-	// 아이콘 없는 아이템용 대체 아이콘. BP에서 지정하지 않았으면 엔진 기본 텍스처를 쓴다
-	if (!FallbackItemIcon)
-	{
-		FallbackItemIcon = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture"));
-	}
 
 	ActiveHint = EControlHint::None;
 	for (EControlHint Hint : { EControlHint::Carry, EControlHint::Rotate, EControlHint::Support })
@@ -158,6 +196,31 @@ void USOHUDWidget::NativeOnInitialized()
 	SetupHandBar();
 	CreatePromptChip();
 	CreateProgressRing();
+	CreateAmmoPanel();
+
+	// 흐려질 때 테두리도 같이 흐리도록 테두리 있는 위젯을 모아 둔다
+	CollectOutlines(QuickbarRoot.Get(), QuickbarOutlines);
+	CollectOutlines(AmmoPanel, AmmoOutlines);
+
+	// 아이콘 칩을 쓰면 예전 글자 위젯은 숨긴다 (안내 알약, 실패 토스트, 파도·돌풍 글자 배지, 지지 안내 큰 글씨)
+	if (PromptChip)
+	{
+		for (const TCHAR* Name : { TEXT("BD_Prompt"), TEXT("TXT_Prompt"), TEXT("BD_Toast"), TEXT("TXT_Toast"),
+			TEXT("BDG_Wave"), TEXT("TXT_Wave"), TEXT("BDG_Gust"), TEXT("TXT_Gust"), TEXT("VB_SupportHints") })
+		{
+			if (UWidget* Legacy = GetWidgetFromName(Name))
+			{
+				Legacy->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
+	}
+	if (ProgressRingRoot)
+	{
+		if (UWidget* LegacyBar = GetWidgetFromName(TEXT("PB_Join")))
+		{
+			LegacyBar->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
 
 	// 스태미나 바 (자동 숨김 대상)
 	for (const TCHAR* Name : { TEXT("PB_Stamina"), TEXT("PB_StaminaMax") })
@@ -166,6 +229,10 @@ void USOHUDWidget::NativeOnInitialized()
 		{
 			StaminaWidgets.Add(Bar);
 		}
+	}
+	for (const TWeakObjectPtr<UWidget>& Bar : StaminaWidgets)
+	{
+		CollectOutlines(Bar.Get(), StaminaOutlines); // 스태미나 바를 찾은 뒤에 모아야 한다
 	}
 }
 
@@ -234,6 +301,16 @@ void USOHUDWidget::SetupHandBar()
 	}
 
 	BondAmmoBar = Cast<UProgressBar>(GetWidgetFromName(TEXT("PB_BondAmmo")));
+	BondSlotBG = Cast<UBorder>(GetWidgetFromName(TEXT("BG_Hand2")));
+	NailSlotBG = Cast<UBorder>(GetWidgetFromName(TEXT("BG_Hand3")));
+	if (BondSlotBG.IsValid())
+	{
+		BondSlotBrush = BondSlotBG->Background;
+	}
+	if (NailSlotBG.IsValid())
+	{
+		NailSlotBrush = NailSlotBG->Background;
+	}
 	NailAmmoBar = Cast<UProgressBar>(GetWidgetFromName(TEXT("PB_NailAmmo")));
 
 	// 4·5번 칸(아이템 슬롯 위젯) 키 배지
@@ -278,12 +355,26 @@ void USOHUDWidget::UpdateAutoHide(float DeltaTime)
 		HandBarActiveTime = Now;
 	}
 	const ASOPlayerController* PC = Cast<ASOPlayerController>(GetOwningPlayer());
-	const bool bShowQuickbar = (PC && PC->IsBackpackPanelOpen()) || Now - HandBarActiveTime < HandBarShowTime;
+	// 든 총의 탄창이 비었으면 빨갛게 깜빡이는 칸이 보이도록 계속 띄운다
+	const bool bEquippedEmpty = (BondGun.IsValid() && BondGun->IsEquipped() && BondMag <= 0)
+		|| (NailGun.IsValid() && NailGun->IsEquipped() && NailMag <= 0);
+	const bool bShowQuickbar = (PC && PC->IsBackpackPanelOpen()) || bEquippedEmpty || Now - HandBarActiveTime < HandBarShowTime;
 	QuickbarAlpha = FMath::Lerp(QuickbarAlpha, bShowQuickbar ? 1.f : 0.f, Step);
+	// 다 사라지면 아예 숨긴다 (둥근 상자 테두리는 RenderOpacity가 0이어도 남아 보여서)
+	auto ApplyFade = [](UWidget* Widget, float Alpha)
+	{
+		Widget->SetRenderOpacity(Alpha);
+		const bool bVisible = Alpha > 0.01f;
+		if (bVisible != Widget->IsVisible())
+		{
+			Widget->SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Hidden);
+		}
+	};
 	if (UWidget* Quickbar = QuickbarRoot.Get())
 	{
-		Quickbar->SetRenderOpacity(QuickbarAlpha);
+		ApplyFade(Quickbar, QuickbarAlpha);
 	}
+	ApplyOutlineAlpha(QuickbarOutlines, QuickbarAlpha);
 
 	// 스태미나: 가득 차 있고 한동안 변화가 없으면 숨긴다
 	const bool bStaminaFull = LastStaminaEffectiveMax > 0.f && LastStaminaCurrent >= LastStaminaEffectiveMax - 0.5f;
@@ -293,36 +384,24 @@ void USOHUDWidget::UpdateAutoHide(float DeltaTime)
 	{
 		if (UWidget* Widget = Bar.Get())
 		{
-			Widget->SetRenderOpacity(StaminaAlpha);
+			ApplyFade(Widget, StaminaAlpha);
 		}
 	}
+	ApplyOutlineAlpha(StaminaOutlines, StaminaAlpha);
 }
 
 void USOHUDWidget::CreateProgressRing()
 {
 	UCanvasPanel* Root = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
-	if (!ProgressRingMaterial)
-	{
-		ProgressRingMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Stick_On/UI/M_SOProgressRing.M_SOProgressRing"));
-	}
+	// 머티리얼은 생성자에서 하드 참조로 잡아 둔다 (ProgressRingMaterial)
 	if (!Root || !ProgressRingMaterial)
 	{
 		return; // 없으면 예전 진행 바를 쓴다
 	}
 
-	const FLinearColor Paper(FColor(0xF3, 0xE9, 0xD2));
-	const FLinearColor Ink(FColor(0x3B, 0x2A, 0x1E));
-	const float Radius = ProgressRingSize * 0.5f;
-
 	// 크림 종이 원판
-	FSlateBrush DiscBrush;
-	DiscBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
-	DiscBrush.TintColor = FSlateColor(Paper);
-	DiscBrush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(Radius, Radius, Radius, Radius), FSlateColor(Ink), 2.5f);
-	DiscBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-
 	UBorder* Disc = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ProgressRingDisc"));
-	Disc->SetBrush(DiscBrush);
+	Disc->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.5f, ProgressRingSize * 0.5f));
 	Disc->SetPadding(FMargin(ProgressRingSize * 0.14f));
 	Disc->SetHorizontalAlignment(HAlign_Fill);
 	Disc->SetVerticalAlignment(VAlign_Fill);
@@ -372,34 +451,14 @@ void USOHUDWidget::CreatePromptChip()
 		return; // 루트가 캔버스가 아니면 예전 안내 문구를 그대로 쓴다
 	}
 
-	const FLinearColor Paper(FColor(0xF3, 0xE9, 0xD2));
-	const FLinearColor Ink(FColor(0x3B, 0x2A, 0x1E));
-
-	// 크림 종이 + 갈색 마커 테두리 (모서리를 조금씩 다르게 해서 손그림 느낌)
-	FSlateBrush Brush;
-	Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
-	Brush.TintColor = FSlateColor(Paper);
-	Brush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(10.f, 13.f, 9.f, 12.f), FSlateColor(Ink), 2.5f);
-	Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-
+	// ── 조준점 아래 안내 칩: 크림 종이 + 갈색 마커 테두리 (경고면 빨간 테두리·글자) ──
 	PromptChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("PromptChip"));
-	PromptChip->SetBrush(Brush);
-	PromptChip->SetPadding(FMargin(14.f, 6.f, 14.f, 7.f));
-	PromptChip->SetVisibility(ESlateVisibility::Collapsed); // 기울이면 글자가 흐려져서 반듯하게 둔다
+	PromptChip->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.5f, FVector4(10.f, 13.f, 9.f, 12.f)));
+	PromptChip->SetPadding(FMargin(10.f, 4.f, 12.f, 5.f));
+	PromptChip->SetVisibility(ESlateVisibility::Collapsed);
 
-	PromptChipText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("PromptChipText"));
-	FSlateFontInfo Font = PromptChipText->GetFont();
-	if (const UTextBlock* OldPrompt = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Prompt"))))
-	{
-		Font = OldPrompt->GetFont(); // 한글이 나오는 기존 글꼴을 그대로 쓴다
-	}
-	Font.Size = PromptChipFontSize;
-	Font.OutlineSettings = FFontOutlineSettings();
-	PromptChipText->SetFont(Font);
-	PromptChipText->SetColorAndOpacity(FSlateColor(Ink));
-	PromptChipText->SetShadowColorAndOpacity(FLinearColor::Transparent);
-	PromptChipText->SetJustification(ETextJustify::Center);
-	PromptChip->SetContent(PromptChipText);
+	PromptChipRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("PromptChipRow"));
+	PromptChip->SetContent(PromptChipRow);
 
 	if (UCanvasPanelSlot* ChipSlot = Root->AddChildToCanvas(PromptChip))
 	{
@@ -408,6 +467,570 @@ void USOHUDWidget::CreatePromptChip()
 		ChipSlot->SetPosition(FVector2D(0.f, PromptChipOffsetY));
 		ChipSlot->SetAutoSize(true);
 		ChipSlot->SetZOrder(20);
+	}
+
+	// ── 조준점 자리의 ✓/✗ (히트마커처럼 조준점을 잠깐 대신한다) ──
+	CrosshairDot = Cast<UImage>(GetWidgetFromName(TEXT("IMG_Crosshair")));
+	if (UImage* Dot = CrosshairDot.Get())
+	{
+		CrosshairDotColor = Dot->GetColorAndOpacity();
+		if (const UCanvasPanelSlot* DotSlot = Cast<UCanvasPanelSlot>(Dot->Slot))
+		{
+			CrosshairDotSize = DotSlot->GetSize();
+		}
+	}
+
+	CrosshairMark = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("CrosshairMark"));
+	CrosshairMark->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+	CrosshairMark->SetVisibility(ESlateVisibility::Collapsed);
+	if (UCanvasPanelSlot* MarkSlot = Root->AddChildToCanvas(CrosshairMark))
+	{
+		MarkSlot->SetAnchors(FAnchors(0.5f, 0.5f));
+		MarkSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+		MarkSlot->SetPosition(FVector2D::ZeroVector);
+		MarkSlot->SetSize(FVector2D(CrosshairMarkSize));
+		MarkSlot->SetAutoSize(false);
+		MarkSlot->SetZOrder(22);
+	}
+
+	// ── 화면 위쪽 가운데 파도·돌풍 경고 칩 (빨간 테두리 + 아이콘 + 짧은 글자) ──
+	UHorizontalBox* HazardRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("HazardRow"));
+	HazardRow->SetVisibility(ESlateVisibility::HitTestInvisible);
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		UBorder* Chip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Chip->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Alert, 3.f, FVector4(12.f, 14.f, 11.f, 13.f)));
+		Chip->SetPadding(FMargin(8.f, 4.f, 12.f, 4.f));
+		Chip->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+		Chip->SetVisibility(ESlateVisibility::Collapsed);
+
+		UHorizontalBox* Content = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		UImage* Icon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+		Icon->SetBrushFromTexture(Index == 0 ? Icons.Wave.Get() : Icons.Wind.Get());
+		Icon->SetDesiredSizeOverride(FVector2D(HazardIconSize));
+		if (UHorizontalBoxSlot* IconSlot = Content->AddChildToHorizontalBox(Icon))
+		{
+			IconSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		FSlateFontInfo Font = SOUI::MakeFont(PromptChipFontSize + 3);
+		if (const UTextBlock* OldPrompt = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Prompt"))))
+		{
+			Font.FontObject = OldPrompt->GetFont().FontObject; // 한글이 나오는 기존 글꼴
+			Font.TypefaceFontName = OldPrompt->GetFont().TypefaceFontName;
+		}
+		Label->SetFont(Font);
+		Label->SetText(Index == 0 ? NSLOCTEXT("SOHUD", "HazardWave", "파도!") : NSLOCTEXT("SOHUD", "HazardGust", "돌풍!"));
+		Label->SetColorAndOpacity(FSlateColor(SOUI::Alert));
+		Label->SetShadowColorAndOpacity(FLinearColor::Transparent);
+		if (UHorizontalBoxSlot* LabelSlot = Content->AddChildToHorizontalBox(Label))
+		{
+			LabelSlot->SetVerticalAlignment(VAlign_Center);
+			LabelSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
+		}
+		Chip->SetContent(Content);
+
+		if (UHorizontalBoxSlot* ChipSlot = HazardRow->AddChildToHorizontalBox(Chip))
+		{
+			ChipSlot->SetPadding(FMargin(6.f, 0.f));
+		}
+		if (Index == 0)
+		{
+			HazardWaveChip = Chip;
+		}
+		else
+		{
+			HazardWindChip = Chip;
+		}
+	}
+	if (UCanvasPanelSlot* RowSlot = Root->AddChildToCanvas(HazardRow))
+	{
+		RowSlot->SetAnchors(FAnchors(0.5f, 0.f));
+		RowSlot->SetAlignment(FVector2D(0.5f, 0.f));
+		RowSlot->SetPosition(FVector2D(0.f, HazardOffsetY));
+		RowSlot->SetAutoSize(true);
+		RowSlot->SetZOrder(20);
+	}
+}
+
+void USOHUDWidget::ApplyPromptSpec(const FPromptSpec& Spec)
+{
+	if (!PromptChip || !PromptChipRow || !WidgetTree)
+	{
+		return;
+	}
+
+	PromptChipRow->ClearChildren();
+	if (Spec.IsEmpty())
+	{
+		PromptChip->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+
+	PromptChip->SetBrush(SOUI::MakeBrush(SOUI::Paper, Spec.bAlert ? SOUI::Alert : SOUI::Ink, Spec.bAlert ? 3.f : 2.5f,
+		FVector4(10.f, 13.f, 9.f, 12.f)));
+
+	// 한글이 나오는 기존 글꼴(TXT_Prompt)을 쓴다
+	FSlateFontInfo Font = SOUI::MakeFont(PromptChipFontSize);
+	if (const UTextBlock* OldPrompt = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Prompt"))))
+	{
+		Font.FontObject = OldPrompt->GetFont().FontObject;
+		Font.TypefaceFontName = OldPrompt->GetFont().TypefaceFontName;
+	}
+
+	auto AddItem = [this](UWidget* Item, float Gap)
+	{
+		const bool bFirst = PromptChipRow->GetChildrenCount() == 0;
+		if (UHorizontalBoxSlot* ItemSlot = PromptChipRow->AddChildToHorizontalBox(Item))
+		{
+			ItemSlot->SetVerticalAlignment(VAlign_Center);
+			ItemSlot->SetPadding(FMargin(bFirst ? 0.f : Gap, 0.f, 0.f, 0.f));
+		}
+	};
+	auto MakeIcon = [this](UTexture2D* Texture)
+	{
+		UImage* Image = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+		Image->SetBrushFromTexture(Texture);
+		Image->SetDesiredSizeOverride(FVector2D(PromptIconSize));
+		return Image;
+	};
+	auto MakeLabel = [this, &Font](const FText& Text, const FLinearColor& Color)
+	{
+		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		Label->SetFont(Font);
+		Label->SetText(Text);
+		Label->SetColorAndOpacity(FSlateColor(Color));
+		Label->SetShadowColorAndOpacity(FLinearColor::Transparent);
+		return Label;
+	};
+
+	// E 키캡: 손 슬롯 키 배지와 같은 잉크 바탕 + 종이색 글자
+	if (Spec.bKeyE)
+	{
+		UBorder* KeyCap = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		KeyCap->SetBrush(SOUI::MakeBrush(SOUI::Ink, SOUI::Ink, 0.f, FVector4(6.f, 6.f, 6.f, 6.f)));
+		KeyCap->SetPadding(FMargin(7.f, 1.f, 7.f, 2.f));
+		KeyCap->SetContent(MakeLabel(NSLOCTEXT("SOHUD", "KeyE", "E"), SOUI::Paper));
+		AddItem(KeyCap, 6.f);
+	}
+	if (Spec.bMouse && Icons.MouseLMB)
+	{
+		AddItem(MakeIcon(Icons.MouseLMB), 4.f);
+	}
+	for (UTexture2D* Texture : Spec.Icons)
+	{
+		if (Texture)
+		{
+			AddItem(MakeIcon(Texture), 4.f);
+		}
+	}
+	if (!Spec.Label.IsEmpty())
+	{
+		AddItem(MakeLabel(Spec.Label, Spec.bAlert ? SOUI::Alert : SOUI::Ink), 7.f);
+	}
+
+	PromptChip->SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+void USOHUDWidget::ShowResultBadge(bool bSuccess, const FText& Reason)
+{
+	const UWorld* World = GetWorld();
+	if (!CrosshairMark || !World)
+	{
+		return;
+	}
+	ResultShownTime = World->GetTimeSeconds();
+	bResultSuccess = bSuccess;
+	ResultReason = bSuccess ? FText::GetEmpty() : Reason;
+	CrosshairMark->SetBrushFromTexture(bSuccess ? Icons.MarkCheck.Get() : Icons.MarkCross.Get());
+	CrosshairMark->SetVisibility(ESlateVisibility::HitTestInvisible);
+	CrosshairMark->SetRenderScale(FVector2D(1.4f));
+	CrosshairMark->SetRenderOpacity(1.f);
+	bResultMarkShown = true;
+	bHasPrompt = false; // 실패 이유 칩을 바로 다시 그리게
+}
+
+void USOHUDWidget::UpdateResultBadge()
+{
+	const UWorld* World = GetWorld();
+	if (!CrosshairMark || !World || !bResultMarkShown)
+	{
+		return;
+	}
+	// ✓는 짧게, ✗는 이유를 읽을 시간만큼
+	const float ShowTime = bResultSuccess ? FMath::Min(0.6f, NailResultShowTime) : NailResultShowTime;
+	const float Elapsed = static_cast<float>(World->GetTimeSeconds() - ResultShownTime);
+	if (Elapsed > ShowTime)
+	{
+		CrosshairMark->SetVisibility(ESlateVisibility::Collapsed);
+		bResultMarkShown = false;
+		ResultReason = FText::GetEmpty();
+		bHasPrompt = false;
+		return;
+	}
+	// 크게 찍혔다가 0.1초 만에 제자리, 마지막 0.2초 동안 흐려진다
+	const float Pop = FMath::Clamp(Elapsed / 0.1f, 0.f, 1.f);
+	CrosshairMark->SetRenderScale(FVector2D(FMath::Lerp(1.4f, 1.f, Pop)));
+	CrosshairMark->SetRenderOpacity(FMath::Clamp((ShowTime - Elapsed) / 0.2f, 0.f, 1.f));
+}
+
+void USOHUDWidget::SetCrosshairState(ECrosshairState NewState)
+{
+	UImage* Dot = CrosshairDot.Get();
+	if (!Dot || (bCrosshairStateApplied && NewState == CrosshairState))
+	{
+		return;
+	}
+	CrosshairState = NewState;
+	bCrosshairStateApplied = true;
+
+	FLinearColor Color = CrosshairDotColor;
+	FVector2D Size = CrosshairDotSize;
+	switch (NewState)
+	{
+	case ECrosshairState::Target:
+		Color = SOUI::Accent;
+		Size = FVector2D(CrosshairTargetSize);
+		break;
+	case ECrosshairState::Alert:
+		Color = SOUI::Alert;
+		Size = FVector2D(CrosshairTargetSize);
+		break;
+	default:
+		break;
+	}
+	Dot->SetColorAndOpacity(Color);
+	Dot->SetVisibility(NewState == ECrosshairState::Hidden ? ESlateVisibility::Hidden : ESlateVisibility::HitTestInvisible);
+	if (UCanvasPanelSlot* DotSlot = Cast<UCanvasPanelSlot>(Dot->Slot))
+	{
+		DotSlot->SetSize(Size);
+	}
+	// 둥근 점이 커져도 원이 되도록 모서리 반지름을 맞춘다
+	FSlateBrush Brush = Dot->GetBrush();
+	if (Brush.DrawAs == ESlateBrushDrawType::RoundedBox)
+	{
+		const float Radius = Size.X * 0.5f;
+		Brush.OutlineSettings.CornerRadii = FVector4(Radius, Radius, Radius, Radius);
+		Dot->SetBrush(Brush);
+	}
+}
+
+void USOHUDWidget::CollectOutlines(UWidget* Widget, FOutlineGroup& Group)
+{
+	if (!Widget)
+	{
+		return;
+	}
+	if (const UBorder* Border = Cast<UBorder>(Widget))
+	{
+		const FSlateBrushOutlineSettings& Outline = Border->Background.OutlineSettings;
+		if (Outline.Width > 0.f && Outline.Color.GetSpecifiedColor().A > 0.f)
+		{
+			Group.Items.Add({ Widget, Outline.Color.GetSpecifiedColor().A });
+		}
+	}
+	else if (const UProgressBar* Bar = Cast<UProgressBar>(Widget))
+	{
+		const FSlateBrushOutlineSettings& Outline = Bar->GetWidgetStyle().BackgroundImage.OutlineSettings;
+		if (Outline.Width > 0.f && Outline.Color.GetSpecifiedColor().A > 0.f)
+		{
+			Group.Items.Add({ Widget, Outline.Color.GetSpecifiedColor().A });
+		}
+	}
+
+	// 슬롯 위젯(WBP_SOItemSlot) 같은 유저 위젯은 안쪽 트리까지 들어간다
+	if (const UUserWidget* User = Cast<UUserWidget>(Widget))
+	{
+		CollectOutlines(User->WidgetTree ? User->WidgetTree->RootWidget.Get() : nullptr, Group);
+	}
+	else if (const UPanelWidget* Panel = Cast<UPanelWidget>(Widget))
+	{
+		for (int32 Index = 0; Index < Panel->GetChildrenCount(); ++Index)
+		{
+			CollectOutlines(Panel->GetChildAt(Index), Group);
+		}
+	}
+}
+
+void USOHUDWidget::ApplyOutlineAlpha(FOutlineGroup& Group, float Alpha)
+{
+	if (FMath::Abs(Alpha - Group.AppliedAlpha) < 0.004f)
+	{
+		return;
+	}
+	Group.AppliedAlpha = Alpha;
+	for (const FOutlineFade& Item : Group.Items)
+	{
+		if (UBorder* Border = Cast<UBorder>(Item.Widget.Get()))
+		{
+			FSlateBrush Brush = Border->Background;
+			FLinearColor Color = Brush.OutlineSettings.Color.GetSpecifiedColor();
+			Color.A = Item.BaseAlpha * Alpha;
+			Brush.OutlineSettings.Color = FSlateColor(Color);
+			Border->SetBrush(Brush);
+		}
+		else if (UProgressBar* Bar = Cast<UProgressBar>(Item.Widget.Get()))
+		{
+			FProgressBarStyle Style = Bar->GetWidgetStyle();
+			FLinearColor Color = Style.BackgroundImage.OutlineSettings.Color.GetSpecifiedColor();
+			Color.A = Item.BaseAlpha * Alpha;
+			Style.BackgroundImage.OutlineSettings.Color = FSlateColor(Color);
+			Bar->SetWidgetStyle(Style);
+		}
+	}
+}
+
+void USOHUDWidget::UpdateEmptyFlash(UBorder* Background, const FSlateBrush& Original, bool bFlash, bool& bWasFlashing)
+{
+	if (!Background)
+	{
+		return;
+	}
+	if (!bFlash)
+	{
+		if (bWasFlashing)
+		{
+			// 깜빡임이 끝나면 원래 테두리로 (지금 흐린 정도는 다시 맞춘다)
+			bWasFlashing = false;
+			FSlateBrush Restored = Original;
+			FLinearColor Color = Restored.OutlineSettings.Color.GetSpecifiedColor();
+			Color.A *= QuickbarAlpha;
+			Restored.OutlineSettings.Color = FSlateColor(Color);
+			Background->SetBrush(Restored);
+		}
+		return;
+	}
+	bWasFlashing = true;
+	const UWorld* World = GetWorld();
+	const float Wave = World ? 0.5f + 0.5f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 8.f) : 1.f;
+	FSlateBrush Brush = Original;
+	Brush.OutlineSettings.Color = FSlateColor(FMath::Lerp(Original.OutlineSettings.Color.GetSpecifiedColor(), SOUI::Alert, Wave));
+	Brush.OutlineSettings.Width = FMath::Max(Original.OutlineSettings.Width, 3.f);
+	Background->SetBrush(Brush);
+}
+
+void USOHUDWidget::CreateAmmoPanel()
+{
+	UCanvasPanel* Root = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	if (!Root)
+	{
+		return;
+	}
+
+	auto MakeNumber = [this](int32 Size, const FLinearColor& Color)
+	{
+		UTextBlock* Text = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		Text->SetFont(SOUI::MakeFont(Size));
+		Text->SetColorAndOpacity(FSlateColor(Color));
+		Text->SetShadowColorAndOpacity(FLinearColor::Transparent);
+		return Text;
+	};
+	const FLinearColor InkSoft = SOUI::Ink.CopyWithNewOpacity(0.55f);
+
+	// 종이 판 (다른 칩과 같은 크림 + 잉크 테두리)
+	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("AmmoPanel"));
+	Panel->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.5f, FVector4(14.f, 16.f, 13.f, 15.f)));
+	Panel->SetPadding(FMargin(14.f, 8.f, 16.f, 10.f));
+	Panel->SetRenderTransformPivot(FVector2D(1.f, 1.f));
+	Panel->SetVisibility(ESlateVisibility::Collapsed);
+
+	// [총 아이콘] | 큰 숫자 / 용량
+	//             | [아이템] 예비
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	Panel->SetContent(Row);
+
+	AmmoGunIcon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("AmmoGunIcon"));
+	AmmoGunIcon->SetDesiredSizeOverride(FVector2D(52.f, 52.f));
+	if (UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(AmmoGunIcon))
+	{
+		IconSlot->SetVerticalAlignment(VAlign_Center);
+		IconSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+	}
+
+	// 아이콘과 숫자 사이 세로 구분선
+	USizeBox* DividerBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	DividerBox->SetWidthOverride(2.5f);
+	UBorder* Divider = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Divider->SetBrush(SOUI::MakeBrush(InkSoft, InkSoft, 0.f, FVector4(1.f, 1.f, 1.f, 1.f)));
+	DividerBox->SetContent(Divider);
+	if (UHorizontalBoxSlot* DividerSlot = Row->AddChildToHorizontalBox(DividerBox))
+	{
+		DividerSlot->SetVerticalAlignment(VAlign_Fill);
+		DividerSlot->SetPadding(FMargin(0.f, 4.f, 12.f, 4.f));
+	}
+
+	UVerticalBox* Numbers = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	if (UHorizontalBoxSlot* NumbersSlot = Row->AddChildToHorizontalBox(Numbers))
+	{
+		NumbersSlot->SetVerticalAlignment(VAlign_Center);
+	}
+
+	UHorizontalBox* MagRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AmmoMagText = MakeNumber(34, SOUI::Ink);
+	AmmoMagText->SetRenderTransformPivot(FVector2D(1.f, 1.f));
+	AmmoCapText = MakeNumber(16, InkSoft);
+	if (UHorizontalBoxSlot* MagSlot = MagRow->AddChildToHorizontalBox(AmmoMagText))
+	{
+		MagSlot->SetVerticalAlignment(VAlign_Bottom);
+	}
+	if (UHorizontalBoxSlot* CapSlot = MagRow->AddChildToHorizontalBox(AmmoCapText))
+	{
+		CapSlot->SetVerticalAlignment(VAlign_Bottom);
+		CapSlot->SetPadding(FMargin(4.f, 0.f, 0.f, 6.f));
+	}
+	if (UVerticalBoxSlot* MagRowSlot = Numbers->AddChildToVerticalBox(MagRow))
+	{
+		MagRowSlot->SetHorizontalAlignment(HAlign_Right);
+	}
+
+	UHorizontalBox* ReserveRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AmmoReserveIcon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("AmmoReserveIcon"));
+	AmmoReserveIcon->SetDesiredSizeOverride(FVector2D(20.f, 20.f));
+	AmmoReserveText = MakeNumber(15, SOUI::Ink);
+	if (UHorizontalBoxSlot* ReserveIconSlot = ReserveRow->AddChildToHorizontalBox(AmmoReserveIcon))
+	{
+		ReserveIconSlot->SetVerticalAlignment(VAlign_Center);
+	}
+	if (UHorizontalBoxSlot* ReserveTextSlot = ReserveRow->AddChildToHorizontalBox(AmmoReserveText))
+	{
+		ReserveTextSlot->SetVerticalAlignment(VAlign_Center);
+		ReserveTextSlot->SetPadding(FMargin(4.f, 0.f, 0.f, 0.f));
+	}
+	if (UVerticalBoxSlot* ReserveRowSlot = Numbers->AddChildToVerticalBox(ReserveRow))
+	{
+		ReserveRowSlot->SetHorizontalAlignment(HAlign_Right);
+		ReserveRowSlot->SetPadding(FMargin(0.f, -2.f, 0.f, 0.f));
+	}
+
+	AmmoPanel = Panel;
+	if (UCanvasPanelSlot* PanelSlot = Root->AddChildToCanvas(Panel))
+	{
+		PanelSlot->SetAnchors(FAnchors(1.f, 1.f));
+		PanelSlot->SetAlignment(FVector2D(1.f, 1.f));
+		PanelSlot->SetPosition(FVector2D(-AmmoPanelMargin.X, -AmmoPanelMargin.Y));
+		PanelSlot->SetAutoSize(true);
+		PanelSlot->SetZOrder(15);
+	}
+}
+
+int32 USOHUDWidget::CountReserve(bool bNail) const
+{
+	int64 Total = 0;
+	for (const USOInventoryComponent* Inventory : { PlayerInventory.Get(), BackpackInventory.Get() })
+	{
+		if (!Inventory)
+		{
+			continue;
+		}
+		for (const FInventorySlot& InvSlot : Inventory->GetInventorySlots())
+		{
+			const FSOItemData* ItemData = InvSlot.IsEmpty() ? nullptr : Inventory->FindItemData(InvSlot.ItemID);
+			if (!ItemData)
+			{
+				continue;
+			}
+			if (bNail && USONailGunComponent::IsNailItem(ItemData))
+			{
+				Total += InvSlot.Quantity;
+			}
+			else if (!bNail && ItemData->bIsJointItem && ItemData->bConsumeRemaining && ItemData->MaxRemainingAmount > 0)
+			{
+				// 본드건 충전과 같은 계산: 맨 위 한 개의 남은 양 + 나머지 개수 × 가득 찬 양
+				Total += static_cast<int64>(InvSlot.RemainingAmount)
+					+ static_cast<int64>(FMath::Max(InvSlot.Quantity - 1, 0)) * ItemData->MaxRemainingAmount;
+			}
+		}
+	}
+	return static_cast<int32>(FMath::Min<int64>(Total, MAX_int32));
+}
+
+void USOHUDWidget::UpdateAmmoPanel(float DeltaTime)
+{
+	if (!AmmoPanel)
+	{
+		return;
+	}
+
+	const USOBondGunComponent* Gun = BondGun.Get();
+	const USONailGunComponent* Nail = NailGun.Get();
+	const bool bBond = Gun && Gun->IsEquipped();
+	const bool bNail = !bBond && Nail && Nail->IsEquipped();
+	const bool bShow = bBond || bNail;
+
+	// 나타나고 사라지기 (오른쪽 아래에서 살짝 떠오르며)
+	AmmoAlpha = FMath::FInterpTo(AmmoAlpha, bShow ? 1.f : 0.f, DeltaTime, 14.f);
+	if (AmmoAlpha < 0.01f && !bShow)
+	{
+		if (AmmoPanel->GetVisibility() != ESlateVisibility::Collapsed)
+		{
+			AmmoPanel->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		AmmoAppliedAlpha = -1.f; // 다시 나타날 때 처음부터 적용
+		return;
+	}
+	if (AmmoPanel->GetVisibility() != ESlateVisibility::HitTestInvisible)
+	{
+		AmmoPanel->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (FMath::Abs(AmmoAlpha - AmmoAppliedAlpha) > 0.002f)
+	{
+		AmmoAppliedAlpha = AmmoAlpha;
+		AmmoPanel->SetRenderOpacity(AmmoAlpha);
+		ApplyOutlineAlpha(AmmoOutlines, AmmoAlpha);
+		AmmoPanel->SetRenderTranslation(FVector2D(0.f, (1.f - AmmoAlpha) * 12.f));
+	}
+
+	if (!bShow)
+	{
+		return; // 사라지는 동안은 마지막 숫자를 그대로 둔다
+	}
+
+	const int32 Kind = bNail ? 1 : 0;
+	const int32 Mag = bNail ? Nail->GetMagazine() : Gun->GetMagazine();
+	const int32 Cap = bNail ? Nail->GetMagazineCapacity() : Gun->GetMagazineCapacity();
+	if (bAmmoReserveDirty)
+	{
+		bAmmoReserveDirty = false;
+		CachedReserve[0] = CountReserve(false);
+		CachedReserve[1] = CountReserve(true);
+	}
+	const int32 Reserve = CachedReserve[bNail ? 1 : 0];
+
+	if (Kind != LastAmmoKind)
+	{
+		AmmoGunIcon->SetBrushFromTexture(bNail ? Icons.NailGun.Get() : Icons.BondGun.Get());
+		AmmoReserveIcon->SetBrushFromTexture(bNail ? Icons.NailItem.Get() : Icons.BondItem.Get());
+		LastAmmoMag = -1; // 숫자를 다시 그리되 튀지는 않게
+	}
+
+	if (Mag != LastAmmoMag || Cap != LastAmmoCap || Kind != LastAmmoKind)
+	{
+		if (LastAmmoMag >= 0 && Kind == LastAmmoKind && Mag != LastAmmoMag)
+		{
+			AmmoPunch = 1.f; // 쏘거나 충전하면 숫자가 톡 튄다
+		}
+		const float Fraction = Cap > 0 ? static_cast<float>(Mag) / Cap : 0.f;
+		const FLinearColor MagColor = Mag <= 0 ? SOUI::Alert
+			: (Fraction <= AmmoLowFraction ? SOUI::Accent : SOUI::Ink);
+		AmmoMagText->SetText(FText::AsNumber(Mag));
+		AmmoMagText->SetColorAndOpacity(FSlateColor(MagColor));
+		AmmoCapText->SetText(FText::Format(NSLOCTEXT("SOHUD", "AmmoCap", "/ {0}"), FText::AsNumber(Cap)));
+		LastAmmoMag = Mag;
+		LastAmmoCap = Cap;
+	}
+
+	if (Reserve != LastAmmoReserve || Kind != LastAmmoKind)
+	{
+		AmmoReserveText->SetText(FText::AsNumber(Reserve));
+		AmmoReserveText->SetColorAndOpacity(FSlateColor(Reserve <= 0 ? SOUI::Alert : SOUI::Ink));
+		LastAmmoReserve = Reserve;
+	}
+	LastAmmoKind = Kind;
+
+	if (AmmoPunch > 0.f)
+	{
+		AmmoPunch = FMath::Max(0.f, AmmoPunch - DeltaTime * 8.f);
+		AmmoMagText->SetRenderScale(FVector2D(1.f + 0.18f * AmmoPunch));
 	}
 }
 
@@ -445,19 +1068,24 @@ void USOHUDWidget::UpdateHandBar(float DeltaTime)
 		BarSlot->SetRenderOpacity(FMath::Lerp(HandSlotDimOpacity, 1.f, Blend));
 	}
 
-	// 본드건·네일건 탄창 잔량
-	if (UProgressBar* Bar = BondAmmoBar.Get())
+	// 든 총의 탄창이 비면 그 칸(2·3번) 테두리를 빨갛게 깜빡인다 (글자 안내 대신)
+	UpdateEmptyFlash(BondSlotBG.Get(), BondSlotBrush, BondGun.IsValid() && BondGun->IsEquipped() && BondGun->GetMagazine() <= 0, bBondSlotFlashing);
+	UpdateEmptyFlash(NailSlotBG.Get(), NailSlotBrush, NailGun.IsValid() && NailGun->IsEquipped() && NailGun->GetMagazine() <= 0, bNailSlotFlashing);
+
+	// 본드건·네일건 탄창 잔량 (값이 바뀔 때만 바를 다시 그린다)
+	auto ApplyAmmoBar = [](UProgressBar* Bar, int32 Magazine, int32 Capacity, float& LastPercent)
 	{
-		const USOBondGunComponent* Gun = BondGun.Get();
-		const float Capacity = Gun ? static_cast<float>(Gun->GetMagazineCapacity()) : 0.f;
-		Bar->SetPercent(Capacity > 0.f ? FMath::Clamp(Gun->GetMagazine() / Capacity, 0.f, 1.f) : 0.f);
-	}
-	if (UProgressBar* Bar = NailAmmoBar.Get())
-	{
-		const USONailGunComponent* Nail = NailGun.Get();
-		const float Capacity = Nail ? static_cast<float>(Nail->GetMagazineCapacity()) : 0.f;
-		Bar->SetPercent(Capacity > 0.f ? FMath::Clamp(Nail->GetMagazine() / Capacity, 0.f, 1.f) : 0.f);
-	}
+		const float Percent = Capacity > 0 ? FMath::Clamp(static_cast<float>(Magazine) / Capacity, 0.f, 1.f) : 0.f;
+		if (Bar && Percent != LastPercent)
+		{
+			LastPercent = Percent;
+			Bar->SetPercent(Percent);
+		}
+	};
+	const USOBondGunComponent* Gun = BondGun.Get();
+	ApplyAmmoBar(BondAmmoBar.Get(), Gun ? Gun->GetMagazine() : 0, Gun ? Gun->GetMagazineCapacity() : 0, LastBondAmmoPercent);
+	const USONailGunComponent* Nail = NailGun.Get();
+	ApplyAmmoBar(NailAmmoBar.Get(), Nail ? Nail->GetMagazine() : 0, Nail ? Nail->GetMagazineCapacity() : 0, LastNailAmmoPercent);
 }
 
 UScaleBox* USOHUDWidget::WrapInScaleBox(UWidget* Group, float Scale)
@@ -612,19 +1240,32 @@ void USOHUDWidget::SetStamina(float Current, float EffectiveMax, float BaseMax)
 
 FText USOHUDWidget::GetJoinRejectText(EJoinRejectReason Reason)
 {
+	// 조준점 아래 칩에 들어가므로 짧게
 	switch (Reason)
 	{
-	case EJoinRejectReason::NoTarget:     return NSLOCTEXT("SOHUD", "JoinNoTarget", "근처에 지지 중인 판자가 없습니다");
-	case EJoinRejectReason::Busy:         return NSLOCTEXT("SOHUD", "JoinBusy", "지금은 접합할 수 없습니다");
-	case EJoinRejectReason::NotSupported: return NSLOCTEXT("SOHUD", "JoinNotSupported", "판자를 먼저 받쳐 주세요");
-	case EJoinRejectReason::InvalidItem:  return NSLOCTEXT("SOHUD", "JoinInvalidItem", "접합에 쓸 재료가 없습니다");
-	case EJoinRejectReason::NotEnough:    return NSLOCTEXT("SOHUD", "JoinNotEnough", "재료가 부족합니다");
-	case EJoinRejectReason::NoSurface:    return NSLOCTEXT("SOHUD", "JoinNoSurface", "판자 끝에 붙일 면이 없습니다");
-	case EJoinRejectReason::SlotBusy:     return NSLOCTEXT("SOHUD", "JoinSlotBusy", "다른 작업 중인 슬롯입니다");
-	case EJoinRejectReason::TooEarly:     return NSLOCTEXT("SOHUD", "JoinTooEarly", "조금 더 누르고 있어야 합니다");
-	case EJoinRejectReason::Interrupted:  return NSLOCTEXT("SOHUD", "JoinInterrupted", "작업이 중단되었습니다");
-	case EJoinRejectReason::HasRider:     return NSLOCTEXT("SOHUD", "DismantleHasRider2", "이 판자나 연결된 판자 위에 사람이 있어 해체할 수 없습니다");
+	case EJoinRejectReason::NoTarget:     return NSLOCTEXT("SOHUD", "JoinNoTargetS", "받친 판자 없음");
+	case EJoinRejectReason::Busy:         return NSLOCTEXT("SOHUD", "JoinBusyS", "지금은 안 돼요");
+	case EJoinRejectReason::NotSupported: return NSLOCTEXT("SOHUD", "JoinNotSupportedS", "먼저 받치세요");
+	case EJoinRejectReason::InvalidItem:  return NSLOCTEXT("SOHUD", "JoinInvalidItemS", "재료 없음");
+	case EJoinRejectReason::NotEnough:    return NSLOCTEXT("SOHUD", "JoinNotEnoughS", "재료 부족");
+	case EJoinRejectReason::NoSurface:    return NSLOCTEXT("SOHUD", "JoinNoSurfaceS", "붙일 면 없음");
+	case EJoinRejectReason::SlotBusy:     return NSLOCTEXT("SOHUD", "JoinSlotBusyS", "다른 작업 중");
+	case EJoinRejectReason::TooEarly:     return NSLOCTEXT("SOHUD", "JoinTooEarlyS", "더 길게 누르세요");
+	case EJoinRejectReason::Interrupted:  return NSLOCTEXT("SOHUD", "JoinInterruptedS", "중단됨");
+	case EJoinRejectReason::HasRider:     return NSLOCTEXT("SOHUD", "HasRiderS", "위에 사람 있음");
 	default:                              return FText::GetEmpty();
+	}
+}
+
+FText USOHUDWidget::GetNailShotResultText(ESONailShotResult Result)
+{
+	switch (Result)
+	{
+	case ESONailShotResult::NoPlank:    return NSLOCTEXT("SOHUD", "NailNoPlankS", "판자를 맞히세요");
+	case ESONailShotResult::PlankFixed: return NSLOCTEXT("SOHUD", "NailPlankFixedS", "이미 고정됨");
+	case ESONailShotResult::NoSurface:  return NSLOCTEXT("SOHUD", "NailNoSurfaceS", "뒤에 벽 없음");
+	case ESONailShotResult::BadSurface: return NSLOCTEXT("SOHUD", "NailBadSurfaceS", "박을 수 없는 곳");
+	default:                            return FText::GetEmpty();
 	}
 }
 
@@ -640,6 +1281,8 @@ void USOHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	UpdateHandBar(InDeltaTime);
 	UpdateAutoHide(InDeltaTime);
 	UpdateJoinAndPrompt();
+	UpdateResultBadge();
+	UpdateAmmoPanel(InDeltaTime);
 	UpdateTeammateBackpack();
 }
 
@@ -663,7 +1306,9 @@ void USOHUDWidget::ResetCachedState()
 	bLastJoining = false;
 	LastJoinProgress = -1.f;
 	bHasPrompt = false;
-	LastPrompt.Reset();
+	LastPromptSpec = FPromptSpec();
+	LastBondAmmoPercent = -1.f;
+	LastNailAmmoPercent = -1.f;
 }
 
 // 스태미나는 로컬 PlayerState에서 계산되므로 로컬 값을 그대로 읽음
@@ -724,6 +1369,14 @@ void USOHUDWidget::UpdateHazards()
 	const bool bWave = Wave && Wave->IsWarningActive();
 	const bool bGust = Wind && (Wind->IsWarningActive() || (bGustWarningIncludesActiveGust && Wind->IsGustActive()));
 
+	// 경고 칩은 살짝 맥박치듯 커졌다 작아진다
+	if ((bWave || bGust) && HazardWaveChip && HazardWindChip)
+	{
+		const float Pulse = 1.f + 0.06f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 6.f);
+		HazardWaveChip->SetRenderScale(FVector2D(Pulse));
+		HazardWindChip->SetRenderScale(FVector2D(Pulse));
+	}
+
 	if (bHasHazardState && bWave == bLastWaveWarning && bGust == bLastGustWarning)
 	{
 		return;
@@ -732,7 +1385,15 @@ void USOHUDWidget::UpdateHazards()
 	bHasHazardState = true;
 	bLastWaveWarning = bWave;
 	bLastGustWarning = bGust;
-	SetHazardWarnings(bWave, bGust);
+	if (HazardWaveChip && HazardWindChip)
+	{
+		HazardWaveChip->SetVisibility(bWave ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		HazardWindChip->SetVisibility(bGust ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	else
+	{
+		SetHazardWarnings(bWave, bGust); // 예전 글자 배지
+	}
 }
 
 void USOHUDWidget::UpdateJoinAndPrompt()
@@ -766,124 +1427,119 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 		}
 	}
 
-	FText Prompt = FText::GetEmpty();
+	// ── 안내 칩 고르기 (아이콘 + 짧은 글자) ──
+	FPromptSpec Spec;
+	ECrosshairState Crosshair = ECrosshairState::Normal;
 	const UWorld* PromptWorld = GetWorld();
-	const bool bRiderBlockedRecent = PromptWorld && PromptWorld->GetTimeSeconds() - LastRiderBlockedTime <= RiderBlockedShowTime;
+	const double Now = PromptWorld ? PromptWorld->GetTimeSeconds() : 0.0;
+	const bool bRiderBlockedRecent = Now - LastRiderBlockedTime <= RiderBlockedShowTime;
+
+	// 방금 쏜 못 결과: 조준점 자리에 ✓ / ✗ (+ 실패 이유)
+	if (Nail && Nail->GetLastShotTime() != LastSeenNailShotTime)
+	{
+		LastSeenNailShotTime = Nail->GetLastShotTime();
+		const ESONailShotResult Result = Nail->GetLastShotResult();
+		if (Result != ESONailShotResult::None && Now - LastSeenNailShotTime <= NailResultShowTime)
+		{
+			ShowResultBadge(Result == ESONailShotResult::Nailed, GetNailShotResultText(Result));
+		}
+	}
+
+	// 본드를 뿌리는 중이면 조준점으로만 알려 준다: 이음새면 주황, 아니면 빨강
+	if (Gun && Gun->IsEquipped() && Gun->IsSpraying())
+	{
+		Crosshair = Gun->HasSprayTarget() ? ECrosshairState::Target : ECrosshairState::Alert;
+	}
+
 	if (Interaction)
 	{
-		if (bRiderBlockedRecent)
-		{
-			Prompt = RiderBlockedPromptText;
-		}
-		else if (bLegacyJoining)
-		{
-			Prompt = JoinPromptText;
-		}
-		else if (bDismantling)
-		{
-			Prompt = Interaction->IsDismantleBreaking() ? DismantleBreakingPromptText : DismantlingPromptText;
+		const bool bBusy = bLegacyJoining || bDismantling || Interaction->GetCarriedMaterial() || Interaction->IsSupporting()
+			|| (Gun && Gun->IsSpraying());
 
-			// 이 판자에 매달린 판자도 같이 떨어지면 알려 준다
-			if (const int32 CollapseCount = Interaction->GetDismantleCollapseCount(); CollapseCount > 0)
-			{
-				Prompt = FText::Format(DismantleCollapsePromptFmt, Prompt, FText::AsNumber(CollapseCount));
-			}
-		}
-		else if (Interaction->GetCarriedMaterial())
+		if (bResultMarkShown && !ResultReason.IsEmpty())
 		{
-			// 손그림 조작 힌트가 보이면 문장 안내는 생략한다
-			Prompt = ActiveHint != EControlHint::None ? FText::GetEmpty() : CarryPromptText;
+			// 실패 이유를 가장 먼저 (조준점에는 ✗)
+			Spec.Label = ResultReason;
+			Spec.bAlert = true;
 		}
-		else if (Gun && Gun->IsEquipped())
+		else if (bRiderBlockedRecent)
 		{
-			FText Base;
-			if (Gun->GetMagazine() <= 0)
+			Spec.Icons = { Icons.Rider.Get() };
+			Spec.Label = NSLOCTEXT("SOHUD", "HasRiderS", "위에 사람 있음");
+			Spec.bAlert = true;
+		}
+		else if (bBusy)
+		{
+			// 들기·받치기·접합·해체·분사 중: 손그림 힌트 그룹과 진행 링이 대신한다
+		}
+		else if (const ASOMaterial* Target = Interaction->FindDismantleTarget())
+		{
+			// 고정된 판자를 조준: 어떤 손이든 E 길게로 해체할 수 있으므로 총 안내보다 먼저
+			Spec.bKeyE = true;
+			Crosshair = ECrosshairState::Target;
+			if (Target->WillBreakOnDismantle())
 			{
-				Base = BondEmptyPromptText;
-			}
-			else if (!Gun->IsSpraying())
-			{
-				Base = BondEquippedPromptText;
+				Spec.Icons = { Icons.Break.Get() };
+				Spec.Label = NSLOCTEXT("SOHUD", "DismantleBreakS", "길게 · 해체 (부서짐)");
+				Spec.bAlert = true;
 			}
 			else
 			{
-				Base = Gun->HasSprayTarget() ? BondSprayingPromptText : BondNoTargetPromptText;
+				Spec.Icons = { Icons.Dismantle.Get() };
+				Spec.Label = FText::Format(NSLOCTEXT("SOHUD", "DismantleAimS", "길게 · 해체 {0}회 남음"),
+					FText::AsNumber(FMath::Max(0, Target->GetMaxShortenCount() - Target->GetDismantleCount())));
 			}
-			// 탄창 잔량은 손 슬롯 바(2번 칸 잔량 바)가 보여 준다
-			Prompt = Base;
+		}
+		else if (Gun && Gun->IsEquipped())
+		{
+			// 빈 탄창은 오른쪽 아래 탄창 패널(빨간 0)과 2번 칸 깜빡임으로 알린다
 		}
 		else if (Nail && Nail->IsEquipped())
 		{
-			FText Base = Nail->GetMagazine() <= 0 ? NailEmptyPromptText : NailEquippedPromptText;
-
-			// 방금 쏜 결과를 잠깐 보여 준다 (실패 이유 안내)
-			const UWorld* World = GetWorld();
-			const bool bRecentShot = World && World->GetTimeSeconds() - Nail->GetLastShotTime() <= NailResultShowTime;
-			const FText ResultText = bRecentShot ? GetNailShotResultText(Nail->GetLastShotResult()) : FText::GetEmpty();
-			if (!ResultText.IsEmpty())
+			if (Nail->GetMagazine() > 0)
 			{
-				Base = ResultText;
+				Spec.bMouse = true;
+				Spec.Icons = { Icons.NailShoot.Get() };
+				Spec.Label = NSLOCTEXT("SOHUD", "NailEquippedS", "판자 고정");
 			}
-
-			Prompt = Base; // 잔량은 3번 칸 잔량 바
 		}
 		else if (const FSOItemData* HeldItem = GetHeldItemData())
 		{
-			// 손에 본드·못 아이템을 들었으면 충전 안내
+			// 손에 본드·못 아이템: [좌클릭][총] 충전
 			if (Gun && HeldItem->bIsJointItem && HeldItem->bConsumeRemaining)
 			{
-				Prompt = BondRefillPromptText;
+				Spec.bMouse = true;
+				Spec.Icons = { Icons.BondGun.Get() };
+				Spec.Label = NSLOCTEXT("SOHUD", "BondRefillS", "본드건 충전");
 			}
 			else if (Nail && USONailGunComponent::IsNailItem(HeldItem))
 			{
-				Prompt = NailRefillPromptText;
-			}
-		}
-		else if (Interaction->IsSupporting())
-		{
-			Prompt = Interaction->IsSupportReachWarningActive() ? SupportReachWarningPromptText
-				: (ActiveHint != EControlHint::None ? FText::GetEmpty() : SupportPromptText);
-		}
-
-		// 아무 안내도 없을 때 고정된 판자를 조준하고 있으면 해체 안내 (남은 해체 횟수 또는 부서짐)
-		if (Prompt.IsEmpty())
-		{
-			if (const ASOMaterial* Target = Interaction->FindDismantleTarget())
-			{
-				Prompt = Target->WillBreakOnDismantle()
-					? DismantleAimBreakPromptText
-					: FText::Format(DismantleAimPromptText,
-						FText::AsNumber(Target->GetMaxShortenCount() - Target->GetDismantleCount()));
+				Spec.bMouse = true;
+				Spec.Icons = { Icons.NailGun.Get() };
+				Spec.Label = NSLOCTEXT("SOHUD", "NailRefillS", "네일건 충전");
 			}
 		}
 	}
 
-	const FString PromptString = Prompt.ToString();
-	if (bHasPrompt && PromptString == LastPrompt)
+	// 조준점은 항상 보인다 (✓/✗ 는 그 위에 겹쳐 그린다)
+	SetCrosshairState(Crosshair);
+
+	if (bHasPrompt && Spec.SameAs(LastPromptSpec))
 	{
 		return;
 	}
 
 	bHasPrompt = true;
-	LastPrompt = PromptString;
+	LastPromptSpec = Spec;
 
-	// 종이 칩이 있으면 그걸 쓰고, 예전 알약(TXT_Prompt)은 비워서 숨긴다
-	if (PromptChip && PromptChipText)
-	{
-		PromptChipText->SetText(Prompt);
-		PromptChip->SetVisibility(Prompt.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-		SetInteractionPrompt(FText::GetEmpty());
-	}
-	else
-	{
-		SetInteractionPrompt(Prompt);
-	}
+	ApplyPromptSpec(Spec);
 }
 
 void USOHUDWidget::BindMaterialInteraction(APawn* Pawn)
 {
 	BondGun = IsValid(Pawn) ? Pawn->FindComponentByClass<USOBondGunComponent>() : nullptr;
 	NailGun = IsValid(Pawn) ? Pawn->FindComponentByClass<USONailGunComponent>() : nullptr;
+	LastSeenNailShotTime = NailGun.IsValid() ? NailGun->GetLastShotTime() : -1.0;
 
 	USOMaterialInteractionComponent* Interaction = IsValid(Pawn) ? Pawn->FindComponentByClass<USOMaterialInteractionComponent>() : nullptr;
 	MaterialInteraction = Interaction;
@@ -937,12 +1593,32 @@ void USOHUDWidget::NativeOnSupportBlockedByRider()
 	{
 		LastRiderBlockedTime = World->GetTimeSeconds();
 	}
-	OnSupportBlockedByRider();
+	if (!PromptChip)
+	{
+		OnSupportBlockedByRider(); // 예전 글자 안내
+	}
 }
 
 void USOHUDWidget::NativeOnJoinRejected(EJoinRejectReason Reason)
 {
-	OnJoinRejectedNotice(Reason, GetJoinRejectText(Reason));
+	if (!PromptChip)
+	{
+		OnJoinRejectedNotice(Reason, GetJoinRejectText(Reason)); // 예전 글자 토스트
+		return;
+	}
+
+	// 사람이 올라타 있으면 [사람] 위에 사람 있음 칩, 나머지 실패는 조준점 ✗ + 이유
+	if (Reason == EJoinRejectReason::HasRider)
+	{
+		if (const UWorld* World = GetWorld())
+		{
+			LastRiderBlockedTime = World->GetTimeSeconds();
+		}
+	}
+	else if (Reason != EJoinRejectReason::None)
+	{
+		ShowResultBadge(false, GetJoinRejectText(Reason));
+	}
 }
 
 const FSOItemData* USOHUDWidget::GetHeldItemData() const
@@ -959,19 +1635,6 @@ const FSOItemData* USOHUDWidget::GetHeldItemData() const
 	const USOInventoryComponent* Inventory = PlayerInventory.Get();
 	const FInventorySlot* HeldSlot = (Inventory && SlotIndex != INDEX_NONE) ? Inventory->GetSlot(SlotIndex) : nullptr;
 	return (HeldSlot && !HeldSlot->IsEmpty()) ? Inventory->FindItemData(HeldSlot->ItemID) : nullptr;
-}
-
-FText USOHUDWidget::GetNailShotResultText(ESONailShotResult Result)
-{
-	switch (Result)
-	{
-	case ESONailShotResult::Nailed:     return NSLOCTEXT("SOHUD", "NailNailed", "고정됨!");
-	case ESONailShotResult::NoPlank:    return NSLOCTEXT("SOHUD", "NailNoPlank", "판자를 맞혀야 해요");
-	case ESONailShotResult::PlankFixed: return NSLOCTEXT("SOHUD", "NailPlankFixed", "더 고정할 수 없는 판자예요");
-	case ESONailShotResult::NoSurface:  return NSLOCTEXT("SOHUD", "NailNoSurface", "판자 바로 뒤에 벽·바닥이 없어요");
-	case ESONailShotResult::BadSurface: return NSLOCTEXT("SOHUD", "NailBadSurface", "뒤에 있는 것에는 박을 수 없어요");
-	default:                            return FText::GetEmpty();
-	}
 }
 
 void USOHUDWidget::SetBackpackOpen(bool bOpen)
@@ -1063,6 +1726,8 @@ void USOHUDWidget::UpdateTeammateBackpack()
 
 void USOHUDWidget::RefreshInventory()
 {
+	bAmmoReserveDirty = true; // 탄창 패널의 예비 수를 다음 갱신 때 다시 센다
+
 	USOInventoryComponent* Inventory = PlayerInventory.Get();
 	ASOBackpack* Backpack = Inventory ? Inventory->GetEquippedBackpack() : nullptr;
 	USOInventoryComponent* NewBackpackInventory = IsValid(Backpack) ? Backpack->GetInventoryComponent() : nullptr;
