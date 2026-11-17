@@ -73,8 +73,8 @@ void USOParkourComponent::GrabTrace()
 	FVector ForwardVec = OwnerActor->GetActorForwardVector();
 	FVector ActorLoc = OwnerActor->GetActorLocation();
 
-	FVector StartLoc = ActorLoc + (ForwardVec * 45.0f) + FVector(0, 0, 110.0f);
-	FVector EndLoc = StartLoc - FVector(0, 0, 60.0f);
+	FVector StartLoc = ActorLoc + (ForwardVec * 30.0f) + FVector(0, 0, 100.0f);
+	FVector EndLoc = StartLoc - FVector(0, 0, 50.0f);
 
 	FCollisionShape TopBoxShape = FCollisionShape::MakeBox(FVector(25.0f, 5.0f, 3.0f));
 	FHitResult  HitResult;
@@ -117,7 +117,7 @@ void USOParkourComponent::GrabTrace()
 
 			float GrabHeight = (Origin.Z + BoxExtent.Z) - OwnerActor->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 5.0f;
 
-			FVector GrabOffset = ForwardVec * 70.0f;
+			FVector GrabOffset = ForwardVec * 50.0f;
 			TargetGrabLocation = FVector(WallHit.ImpactPoint.X - GrabOffset.X, WallHit.ImpactPoint.Y - GrabOffset.Y, GrabHeight);
 
 			TargetGrabRotation = (WallHit.ImpactNormal * -1.0f).Rotation();

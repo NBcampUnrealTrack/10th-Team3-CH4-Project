@@ -80,7 +80,8 @@ void ASOPlayerState::StartRegenStamina()
 void ASOPlayerState::DrainStamina(float Temp)
 {
 	const APawn * Pawn = GetPawn();
-	if (IsValid(Pawn) && !bIsClimb)
+	// 등반 중이거나 판자를 지지(손으로 잡기) 중이면 움직이지 않아도 스태미나가 깎인다
+	if (IsValid(Pawn) && !bIsClimb && !bIsSupporting)
 	{
 		if (Pawn->GetVelocity().SizeSquared2D() < FMath::Square(100.0f))
 		{

@@ -36,9 +36,10 @@ bool USOHoldingPipeComponent::TryGrab()
 	FVector ViewLoc;
 	FRotator ViewRot;
 	PC->GetPlayerViewPoint(ViewLoc, ViewRot); 
-	const FVector Start = ViewLoc;
-	const FVector End = Start + ViewRot.Vector() * 100.0f;
-
+	//const FVector Start = ViewLoc;
+	//const FVector End = Start + ViewRot.Vector() * 100.0f;
+	const FVector Start = OwnerActor->GetActorLocation();
+	const FVector End = Start + OwnerActor->GetActorForwardVector() * 100.0f;
 	FHitResult HitReult;
 	FCollisionQueryParams Params;
 

@@ -20,7 +20,7 @@ public:
 	virtual void Deinitialize() override;
 
 	UFUNCTION(BlueprintCallable, Category = "Network Test|Sessions")
-	void HostSession();
+	void HostSession(bool bGameplayTest = false, bool bShowcase = false);
 
 	UFUNCTION(BlueprintCallable, Category = "Network Test|Sessions")
 	void FindSessions();
@@ -50,6 +50,8 @@ public:
 	FString Status = TEXT("Steam에 로그인한 뒤 방을 만들거나 검색하세요.");
 
 private:
+	bool bHostGameplayTest = false;
+	bool bHostShowcase = false;
 	void BeginLeave(bool bQuit);
 	void FinishLeave();
 	bool HandleWindowClose();
