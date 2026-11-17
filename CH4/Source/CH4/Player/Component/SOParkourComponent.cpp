@@ -5,6 +5,8 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Net/UnrealNetwork.h"
 
 
@@ -115,9 +117,9 @@ void USOParkourComponent::GrabTrace()
 			FVector Origin, BoxExtent;
 			HitActor->GetActorBounds(false, Origin, BoxExtent);
 
-			float GrabHeight = (Origin.Z + BoxExtent.Z) - OwnerActor->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 5.0f;
+			float GrabHeight = (Origin.Z + BoxExtent.Z) - OwnerActor->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 
-			FVector GrabOffset = ForwardVec * 50.0f;
+			FVector GrabOffset = ForwardVec * 10.0f;
 			TargetGrabLocation = FVector(WallHit.ImpactPoint.X - GrabOffset.X, WallHit.ImpactPoint.Y - GrabOffset.Y, GrabHeight);
 
 			TargetGrabRotation = (WallHit.ImpactNormal * -1.0f).Rotation();
@@ -136,6 +138,7 @@ void USOParkourComponent::GrabTrace()
 			World->GetTimerManager().SetTimer(GrabTransitionTimerHandle, this, &USOParkourComponent::UpdateGrabTransition, 0.01f, true);
 		}
 	}
+	UpdateHandIKLocation();
 }
 
 void USOParkourComponent::UpdateGrabTransition()
@@ -190,6 +193,79 @@ void USOParkourComponent::OnRep_InGrabbed()
 	{
 		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	}
+}
+
+void USOParkourComponent::UpdateHandIKLocation()
+{
+	if (!IsValid(OwnerActor)) return;
+	
+	USkeletalMeshComponent* PlayerMesh = OwnerActor->GetMesh();
+	UCapsuleComponent* PlayerCapsule = OwnerActor->GetCapsuleComponent();
+
+	if (!IsValid(PlayerMesh) && !IsValid(PlayerCapsule)) 
+	{
+		UE_LOG(LogTemp, Warning, TEXT("fuck"));
+		return;
+	}
+
+	TArray<AActor*> ActorToIgnore;
+	ActorToIgnore.Add(OwnerActor);
+
+	bool bFoundWall = false;
+	FHitResult HitResult;
+
+	const FVector BaseSocketLocation = PlayerMesh->GetSocketLocation(FName("hand_l"));
+	const FRotator CapsuleRotation = PlayerCapsule->GetComponentRotation();
+
+	for (int8 Index = 0; Index <= 4; ++Index)
+	{
+		const float RightOffset = (Index * 3.0f) + 10.0f;
+		const FVector RightShiftedLoc = MoveVectorByAxis(BaseSocketLocation, CapsuleRotation, EAxis::Y, RightOffset);
+
+		const FVector TraceStart = MoveVectorByAxis(RightShiftedLoc, CapsuleRotation, EAxis::X, -50.0f);
+		const FVector TraceEnd = MoveVectorByAxis(RightShiftedLoc, CapsuleRotation, EAxis::X, 70.0f);
+
+		FHitResult OutHit;
+
+		const bool bHit = UKismetSystemLibrary::SphereTraceSingle(GetWorld(), TraceStart, TraceEnd, 5.0f, UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ActorToIgnore, EDrawDebugTrace::ForOneFrame, OutHit, true);
+		if (bHit && !OutHit.bStartPenetrating && OutHit.bBlockingHit)
+		{
+			HitResult = OutHit;
+			bFoundWall = true;
+			break;
+		}
+	}
+	if (!bFoundWall) return;
+
+	const FRotator WallRotationLocal = (-HitResult.ImpactNormal).Rotation();
+
+	for (int8 Index = 0; Index <= 5; ++Index)
+	{
+		FVector ForwardPoint = MoveVectorByAxis(HitResult.ImpactPoint, WallRotationLocal, EAxis::X, 2.0f);
+
+		const float UpwardOffset = Index * 10.0f;
+		const FVector TopStart = MoveVectorByAxis(ForwardPoint, WallRotationLocal, EAxis::Z, UpwardOffset);
+
+		const FVector BottomEnd = MoveVectorByAxis(TopStart, WallRotationLocal, EAxis::Z, -75.0f);
+
+		FHitResult OutHandHit;
+		const bool bEdgeHit = UKismetSystemLibrary::SphereTraceSingle(GetWorld(), TopStart, BottomEnd, 5.0f, UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ActorToIgnore, EDrawDebugTrace::ForOneFrame, OutHandHit, true);
+
+		if (bEdgeHit && !OutHandHit.bStartPenetrating && OutHandHit.bBlockingHit)
+		{
+			FVector AdjustedLocation = MoveVectorByAxis(OutHandHit.ImpactPoint, WallRotationLocal, EAxis::Z, -7.0f);
+			LeftHandIKLocation = MoveVectorByAxis(AdjustedLocation, WallRotationLocal, EAxis::X, -5.0f);
+
+			break;
+		}
+	}
+	DrawDebugSphere(GetWorld(), LeftHandIKLocation, 4.0f, 12, FColor::Magenta, false, 2.0f);
+}
+
+FVector USOParkourComponent::MoveVectorByAxis(const FVector& Origin, const FRotator& Rotation, EAxis::Type Axis, float Distance) const
+{
+	const FVector Direction = FRotationMatrix(Rotation).GetScaledAxis(Axis);
+	return Origin + (Direction * Distance);
 }
 
 void USOParkourComponent::Server_StopGrab_Implementation()

@@ -11,6 +11,7 @@
 #include "InputMappingContext.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Components/CapsuleComponent.h"
+#include "Net/UnrealNetwork.h"
 
 #include "SOInventory/SOInventoryComponent.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
@@ -246,6 +247,13 @@ void ASOPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 				&ASOPlayerCharacter::HandleEquipSlotInput, KeyIndex);
 		}
 	}
+}
+
+void ASOPlayerCharacter::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(ASOPlayerCharacter, CurrentAnimSpeed);
 }
 
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
