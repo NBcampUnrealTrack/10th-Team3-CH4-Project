@@ -11,6 +11,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Player/Controller/SOPlayerController.h"
 #include "Tests/Network/NetworkTestSessionSubsystem.h"
+#include "UI/SOUIStyle.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/ButtonSlot.h"
@@ -22,37 +23,11 @@
 
 namespace
 {
-	// HUD와 같은 팔레트 (종이 / 잉크 / 강조 주황)
-	const FLinearColor PaperColor(FColor(0xF3, 0xE9, 0xD2));
-	const FLinearColor PaperPressedColor(FColor(0xE6, 0xD8, 0xBA));
-	const FLinearColor InkColor(FColor(0x3B, 0x2A, 0x1E));
-	const FLinearColor InkPressedColor(FColor(0x2A, 0x1E, 0x15));
-	const FLinearColor AccentColor(FColor(0xE0, 0x78, 0x2F));
-
-	FSlateBrush MakeRoundedBrush(const FLinearColor& Fill, const FLinearColor& Outline, float OutlineWidth, float Radius)
-	{
-		FSlateBrush Brush;
-		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
-		Brush.TintColor = FSlateColor(Fill);
-		Brush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(Radius, Radius, Radius, Radius), FSlateColor(Outline), OutlineWidth);
-		Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-		return Brush;
-	}
-
-	FSlateFontInfo MakeMenuFont(int32 Size)
-	{
-		FSlateFontInfo Font;
-		Font.FontObject = LoadObject<UObject>(nullptr, TEXT("/Engine/EngineFonts/Roboto.Roboto"));
-		Font.TypefaceFontName = TEXT("Bold");
-		Font.Size = Size;
-		return Font;
-	}
-
 	UTextBlock* MakeText(UWidgetTree* Tree, const FText& Text, int32 Size, const FLinearColor& Color)
 	{
 		UTextBlock* Block = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 		Block->SetText(Text);
-		Block->SetFont(MakeMenuFont(Size));
+		Block->SetFont(SOUI::MakeFont(Size));
 		Block->SetColorAndOpacity(FSlateColor(Color));
 		Block->SetShadowColorAndOpacity(FLinearColor::Transparent);
 		Block->SetJustification(ETextJustify::Center);
@@ -134,7 +109,7 @@ void USOPauseMenuWidget::BuildDefaultLayout()
 
 	// 화면 전체: 잉크 30% 막. 뒤 게임 화면이 보이게 옅게, 클릭은 막는다
 	UBorder* Dim = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Dim"));
-	Dim->SetBrush(MakeRoundedBrush(FLinearColor(InkColor.R, InkColor.G, InkColor.B, 0.3f), FLinearColor::Transparent, 0.f, 0.f));
+	Dim->SetBrush(SOUI::MakeBrush(FLinearColor(SOUI::Ink.R, SOUI::Ink.G, SOUI::Ink.B, 0.3f), FLinearColor::Transparent, 0.f, 0.f));
 	Dim->SetPadding(FMargin(0.f));
 	Dim->SetHorizontalAlignment(HAlign_Center);
 	Dim->SetVerticalAlignment(VAlign_Center);
@@ -149,14 +124,14 @@ void USOPauseMenuWidget::BuildDefaultLayout()
 	PanelRoot = PanelSize;
 
 	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Panel"));
-	Panel->SetBrush(MakeRoundedBrush(PaperColor, InkColor, 2.f, 16.f));
+	Panel->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.f, 16.f));
 	Panel->SetPadding(FMargin(16.f, 24.f, 16.f, 16.f));
 	PanelSize->SetContent(Panel);
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
 	Panel->SetContent(Column);
 
-	UTextBlock* Title = MakeText(WidgetTree, TitleText, 20, InkColor);
+	UTextBlock* Title = MakeText(WidgetTree, TitleText, 20, SOUI::Ink);
 	if (UVerticalBoxSlot* TitleSlot = Column->AddChildToVerticalBox(Title))
 	{
 		TitleSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
@@ -171,16 +146,16 @@ void USOPauseMenuWidget::BuildDefaultLayout()
 UButton* USOPauseMenuWidget::MakeMenuButton(UVerticalBox* Parent, const FText& Label, bool bPrimary, bool bShowEscKey)
 {
 	// 기본: 계속하기는 잉크로 채움, 나머지는 테두리만. 마우스를 올리면 테두리가 강조 주황
-	const FLinearColor Fill = bPrimary ? InkColor : PaperColor;
-	const FLinearColor PressedFill = bPrimary ? InkPressedColor : PaperPressedColor;
-	const FLinearColor TextColor = bPrimary ? PaperColor : InkColor;
+	const FLinearColor Fill = bPrimary ? SOUI::Ink : SOUI::Paper;
+	const FLinearColor PressedFill = bPrimary ? SOUI::InkPressed : SOUI::PaperPressed;
+	const FLinearColor TextColor = bPrimary ? SOUI::Paper : SOUI::Ink;
 	constexpr float Radius = 12.f;
 
 	FButtonStyle Style;
-	Style.SetNormal(MakeRoundedBrush(Fill, InkColor, 2.f, Radius));
-	Style.SetHovered(MakeRoundedBrush(Fill, AccentColor, 3.f, Radius));
-	Style.SetPressed(MakeRoundedBrush(PressedFill, AccentColor, 3.f, Radius));
-	Style.SetDisabled(MakeRoundedBrush(Fill, InkColor, 2.f, Radius));
+	Style.SetNormal(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
+	Style.SetHovered(SOUI::MakeBrush(Fill, SOUI::Accent, 3.f, Radius));
+	Style.SetPressed(SOUI::MakeBrush(PressedFill, SOUI::Accent, 3.f, Radius));
+	Style.SetDisabled(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
 	Style.SetNormalPadding(FMargin(0.f));
 	Style.SetPressedPadding(FMargin(0.f));
 
@@ -214,9 +189,9 @@ UButton* USOPauseMenuWidget::MakeMenuButton(UVerticalBox* Parent, const FText& L
 	if (bShowEscKey)
 	{
 		UBorder* KeyCap = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		KeyCap->SetBrush(MakeRoundedBrush(PaperColor, FLinearColor::Transparent, 0.f, 8.f));
+		KeyCap->SetBrush(SOUI::MakeBrush(SOUI::Paper, FLinearColor::Transparent, 0.f, 8.f));
 		KeyCap->SetPadding(FMargin(6.f, 1.f, 6.f, 1.f));
-		KeyCap->SetContent(MakeText(WidgetTree, NSLOCTEXT("SOPauseMenu", "EscKey", "Esc"), 12, InkColor));
+		KeyCap->SetContent(MakeText(WidgetTree, NSLOCTEXT("SOPauseMenu", "EscKey", "Esc"), 12, SOUI::Ink));
 		if (UHorizontalBoxSlot* KeySlot = Row->AddChildToHorizontalBox(KeyCap))
 		{
 			KeySlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));

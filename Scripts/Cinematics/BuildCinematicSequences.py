@@ -328,8 +328,6 @@ def flare_trail(worker, clips, actor_loc, actor_yaw, grip_loc, grip_rot, seconds
     anchor = [(lo[k] + hi[k]) / 2 for k in range(3)]
     half = max((hi[k] - lo[k]) / 2 for k in range(3))
     say('flare trail: lo=%s hi=%s half=%.0f (limit %.0f)' % ([round(v) for v in lo], [round(v) for v in hi], half, FT.TRAIL_RANGE))
-    for i in range(0, 256, 17):
-        say('   t=%.1f cap=%s' % (FT.TRAIL_SECONDS * i / 255, [round(v) for v in pts[i]]))
     FT.import_trail([[p[k] - anchor[k] for k in range(3)] for p in pts])
     return anchor
 

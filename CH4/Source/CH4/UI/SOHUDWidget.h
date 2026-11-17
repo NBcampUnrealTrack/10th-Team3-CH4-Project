@@ -341,7 +341,12 @@ private:
 		FText Label;
 		bool bAlert = false;
 		bool IsEmpty() const { return !bKeyE && !bMouse && Icons.Num() == 0 && Label.IsEmpty(); }
-		FString Signature() const;
+		// 지난 프레임과 같은 칩인지 (같으면 다시 그리지 않는다). 문자열을 새로 만들지 않고 값만 비교
+		bool SameAs(const FPromptSpec& Other) const
+		{
+			return bKeyE == Other.bKeyE && bMouse == Other.bMouse && bAlert == Other.bAlert && Icons == Other.Icons
+				&& Label.ToString().Equals(Other.Label.ToString(), ESearchCase::CaseSensitive);
+		}
 	};
 	void ApplyPromptSpec(const FPromptSpec& Spec);
 
@@ -507,8 +512,10 @@ private:
 	bool bLastGustWarning = false;
 	bool bLastJoining = false;
 	float LastJoinProgress = -1.f;
-	FString LastPrompt;
+	FPromptSpec LastPromptSpec;
 	bool bHasPrompt = false;
+	float LastBondAmmoPercent = -1.f;
+	float LastNailAmmoPercent = -1.f;
 
 	// Tab으로 배낭 패널을 열었는지
 	bool bBackpackOpen = false;

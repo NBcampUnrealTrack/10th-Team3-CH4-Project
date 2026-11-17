@@ -32,11 +32,6 @@ def say(m):
     unreal.log('[FlareFX] ' + str(m))
 
 
-def fresh(path):
-    if eal.does_asset_exist(path):
-        eal.delete_asset(path)
-
-
 def srgb_inv(v):
     """정적 메시 빌드가 정점 색을 sRGB 로 저장하므로, 셰이더에서 v 가 나오도록 미리 역변환"""
     return ((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92

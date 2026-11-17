@@ -148,6 +148,9 @@ private:
 	// 방 찾기를 눌렀는지 (눌렀을 때만 방 목록 카드를 보인다)
 	bool bShowRooms = false;
 
+	// 지금 방 목록에 그려 둔 줄들 (같으면 다시 만들지 않는다)
+	TArray<FString> LastRoomLabels;
+
 	float IntroElapsed = 0.f;
 	float RoomsIntro = 1.f; // 방 목록 카드가 나타나는 연출 (0 → 1)
 };

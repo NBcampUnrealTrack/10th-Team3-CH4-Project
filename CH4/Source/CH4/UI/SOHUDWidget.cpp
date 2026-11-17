@@ -16,6 +16,7 @@
 #include "../Player/Controller/SOPlayerController.h"
 #include "SOItemSlotWidget.h"
 #include "SOBackpackPanelWidget.h"
+#include "SOUIStyle.h"
 #include "GameFramework/PlayerState.h"
 #include "Components/PanelWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -40,31 +41,6 @@ namespace
 	constexpr float DirectorSearchInterval = 1.f;
 	constexpr float StaminaEpsilon = 0.05f;
 	constexpr float JoinProgressEpsilon = 0.01f;
-
-	// 공통 팔레트 (종이 / 잉크 / 경고)
-	const FLinearColor HudPaper(FColor(0xF3, 0xE9, 0xD2));
-	const FLinearColor HudInk(FColor(0x3B, 0x2A, 0x1E));
-	const FLinearColor HudAlert(FColor(0xC9, 0x45, 0x2F));
-	const FLinearColor HudAccent(FColor(0xE0, 0x78, 0x2F));
-
-	FSlateBrush MakeHudBrush(const FLinearColor& Fill, const FLinearColor& Outline, float Width, const FVector4& Radii)
-	{
-		FSlateBrush Brush;
-		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
-		Brush.TintColor = FSlateColor(Fill);
-		Brush.OutlineSettings = FSlateBrushOutlineSettings(Radii, FSlateColor(Outline), Width);
-		Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-		return Brush;
-	}
-
-	FSlateFontInfo MakeHudFont(int32 Size)
-	{
-		FSlateFontInfo Font;
-		Font.FontObject = LoadObject<UObject>(nullptr, TEXT("/Engine/EngineFonts/Roboto.Roboto"));
-		Font.TypefaceFontName = TEXT("Bold");
-		Font.Size = Size;
-		return Font;
-	}
 
 	// 생성자에서만 부른다. /Game/Stick_On/UI/Icons/<Name>
 	UTexture2D* FindHudIcon(const TCHAR* Name)
@@ -417,28 +393,15 @@ void USOHUDWidget::UpdateAutoHide(float DeltaTime)
 void USOHUDWidget::CreateProgressRing()
 {
 	UCanvasPanel* Root = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
-	if (!ProgressRingMaterial)
-	{
-		ProgressRingMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Stick_On/UI/M_SOProgressRing.M_SOProgressRing"));
-	}
+	// 머티리얼은 생성자에서 하드 참조로 잡아 둔다 (ProgressRingMaterial)
 	if (!Root || !ProgressRingMaterial)
 	{
 		return; // 없으면 예전 진행 바를 쓴다
 	}
 
-	const FLinearColor Paper(FColor(0xF3, 0xE9, 0xD2));
-	const FLinearColor Ink(FColor(0x3B, 0x2A, 0x1E));
-	const float Radius = ProgressRingSize * 0.5f;
-
 	// 크림 종이 원판
-	FSlateBrush DiscBrush;
-	DiscBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
-	DiscBrush.TintColor = FSlateColor(Paper);
-	DiscBrush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(Radius, Radius, Radius, Radius), FSlateColor(Ink), 2.5f);
-	DiscBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-
 	UBorder* Disc = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ProgressRingDisc"));
-	Disc->SetBrush(DiscBrush);
+	Disc->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.5f, ProgressRingSize * 0.5f));
 	Disc->SetPadding(FMargin(ProgressRingSize * 0.14f));
 	Disc->SetHorizontalAlignment(HAlign_Fill);
 	Disc->SetVerticalAlignment(VAlign_Fill);
@@ -490,7 +453,7 @@ void USOHUDWidget::CreatePromptChip()
 
 	// ── 조준점 아래 안내 칩: 크림 종이 + 갈색 마커 테두리 (경고면 빨간 테두리·글자) ──
 	PromptChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("PromptChip"));
-	PromptChip->SetBrush(MakeHudBrush(HudPaper, HudInk, 2.5f, FVector4(10.f, 13.f, 9.f, 12.f)));
+	PromptChip->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.5f, FVector4(10.f, 13.f, 9.f, 12.f)));
 	PromptChip->SetPadding(FMargin(10.f, 4.f, 12.f, 5.f));
 	PromptChip->SetVisibility(ESlateVisibility::Collapsed);
 
@@ -536,7 +499,7 @@ void USOHUDWidget::CreatePromptChip()
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
 		UBorder* Chip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		Chip->SetBrush(MakeHudBrush(HudPaper, HudAlert, 3.f, FVector4(12.f, 14.f, 11.f, 13.f)));
+		Chip->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Alert, 3.f, FVector4(12.f, 14.f, 11.f, 13.f)));
 		Chip->SetPadding(FMargin(8.f, 4.f, 12.f, 4.f));
 		Chip->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
 		Chip->SetVisibility(ESlateVisibility::Collapsed);
@@ -550,7 +513,7 @@ void USOHUDWidget::CreatePromptChip()
 			IconSlot->SetVerticalAlignment(VAlign_Center);
 		}
 		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		FSlateFontInfo Font = MakeHudFont(PromptChipFontSize + 3);
+		FSlateFontInfo Font = SOUI::MakeFont(PromptChipFontSize + 3);
 		if (const UTextBlock* OldPrompt = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Prompt"))))
 		{
 			Font.FontObject = OldPrompt->GetFont().FontObject; // 한글이 나오는 기존 글꼴
@@ -558,7 +521,7 @@ void USOHUDWidget::CreatePromptChip()
 		}
 		Label->SetFont(Font);
 		Label->SetText(Index == 0 ? NSLOCTEXT("SOHUD", "HazardWave", "파도!") : NSLOCTEXT("SOHUD", "HazardGust", "돌풍!"));
-		Label->SetColorAndOpacity(FSlateColor(HudAlert));
+		Label->SetColorAndOpacity(FSlateColor(SOUI::Alert));
 		Label->SetShadowColorAndOpacity(FLinearColor::Transparent);
 		if (UHorizontalBoxSlot* LabelSlot = Content->AddChildToHorizontalBox(Label))
 		{
@@ -590,16 +553,6 @@ void USOHUDWidget::CreatePromptChip()
 	}
 }
 
-FString USOHUDWidget::FPromptSpec::Signature() const
-{
-	FString Result = FString::Printf(TEXT("%d%d%d|%s"), bKeyE, bMouse, bAlert, *Label.ToString());
-	for (const UTexture2D* Icon : Icons)
-	{
-		Result += FString::Printf(TEXT("|%p"), Icon);
-	}
-	return Result;
-}
-
 void USOHUDWidget::ApplyPromptSpec(const FPromptSpec& Spec)
 {
 	if (!PromptChip || !PromptChipRow || !WidgetTree)
@@ -614,11 +567,11 @@ void USOHUDWidget::ApplyPromptSpec(const FPromptSpec& Spec)
 		return;
 	}
 
-	PromptChip->SetBrush(MakeHudBrush(HudPaper, Spec.bAlert ? HudAlert : HudInk, Spec.bAlert ? 3.f : 2.5f,
+	PromptChip->SetBrush(SOUI::MakeBrush(SOUI::Paper, Spec.bAlert ? SOUI::Alert : SOUI::Ink, Spec.bAlert ? 3.f : 2.5f,
 		FVector4(10.f, 13.f, 9.f, 12.f)));
 
 	// 한글이 나오는 기존 글꼴(TXT_Prompt)을 쓴다
-	FSlateFontInfo Font = MakeHudFont(PromptChipFontSize);
+	FSlateFontInfo Font = SOUI::MakeFont(PromptChipFontSize);
 	if (const UTextBlock* OldPrompt = Cast<UTextBlock>(GetWidgetFromName(TEXT("TXT_Prompt"))))
 	{
 		Font.FontObject = OldPrompt->GetFont().FontObject;
@@ -655,9 +608,9 @@ void USOHUDWidget::ApplyPromptSpec(const FPromptSpec& Spec)
 	if (Spec.bKeyE)
 	{
 		UBorder* KeyCap = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		KeyCap->SetBrush(MakeHudBrush(HudInk, HudInk, 0.f, FVector4(6.f, 6.f, 6.f, 6.f)));
+		KeyCap->SetBrush(SOUI::MakeBrush(SOUI::Ink, SOUI::Ink, 0.f, FVector4(6.f, 6.f, 6.f, 6.f)));
 		KeyCap->SetPadding(FMargin(7.f, 1.f, 7.f, 2.f));
-		KeyCap->SetContent(MakeLabel(NSLOCTEXT("SOHUD", "KeyE", "E"), HudPaper));
+		KeyCap->SetContent(MakeLabel(NSLOCTEXT("SOHUD", "KeyE", "E"), SOUI::Paper));
 		AddItem(KeyCap, 6.f);
 	}
 	if (Spec.bMouse && Icons.MouseLMB)
@@ -673,7 +626,7 @@ void USOHUDWidget::ApplyPromptSpec(const FPromptSpec& Spec)
 	}
 	if (!Spec.Label.IsEmpty())
 	{
-		AddItem(MakeLabel(Spec.Label, Spec.bAlert ? HudAlert : HudInk), 7.f);
+		AddItem(MakeLabel(Spec.Label, Spec.bAlert ? SOUI::Alert : SOUI::Ink), 7.f);
 	}
 
 	PromptChip->SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -736,11 +689,11 @@ void USOHUDWidget::SetCrosshairState(ECrosshairState NewState)
 	switch (NewState)
 	{
 	case ECrosshairState::Target:
-		Color = HudAccent;
+		Color = SOUI::Accent;
 		Size = FVector2D(CrosshairTargetSize);
 		break;
 	case ECrosshairState::Alert:
-		Color = HudAlert;
+		Color = SOUI::Alert;
 		Size = FVector2D(CrosshairTargetSize);
 		break;
 	default:
@@ -851,7 +804,7 @@ void USOHUDWidget::UpdateEmptyFlash(UBorder* Background, const FSlateBrush& Orig
 	const UWorld* World = GetWorld();
 	const float Wave = World ? 0.5f + 0.5f * FMath::Sin(static_cast<float>(World->GetTimeSeconds()) * 8.f) : 1.f;
 	FSlateBrush Brush = Original;
-	Brush.OutlineSettings.Color = FSlateColor(FMath::Lerp(Original.OutlineSettings.Color.GetSpecifiedColor(), HudAlert, Wave));
+	Brush.OutlineSettings.Color = FSlateColor(FMath::Lerp(Original.OutlineSettings.Color.GetSpecifiedColor(), SOUI::Alert, Wave));
 	Brush.OutlineSettings.Width = FMath::Max(Original.OutlineSettings.Width, 3.f);
 	Background->SetBrush(Brush);
 }
@@ -867,16 +820,16 @@ void USOHUDWidget::CreateAmmoPanel()
 	auto MakeNumber = [this](int32 Size, const FLinearColor& Color)
 	{
 		UTextBlock* Text = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		Text->SetFont(MakeHudFont(Size));
+		Text->SetFont(SOUI::MakeFont(Size));
 		Text->SetColorAndOpacity(FSlateColor(Color));
 		Text->SetShadowColorAndOpacity(FLinearColor::Transparent);
 		return Text;
 	};
-	const FLinearColor InkSoft = HudInk.CopyWithNewOpacity(0.55f);
+	const FLinearColor InkSoft = SOUI::Ink.CopyWithNewOpacity(0.55f);
 
 	// 종이 판 (다른 칩과 같은 크림 + 잉크 테두리)
 	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("AmmoPanel"));
-	Panel->SetBrush(MakeHudBrush(HudPaper, HudInk, 2.5f, FVector4(14.f, 16.f, 13.f, 15.f)));
+	Panel->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.5f, FVector4(14.f, 16.f, 13.f, 15.f)));
 	Panel->SetPadding(FMargin(14.f, 8.f, 16.f, 10.f));
 	Panel->SetRenderTransformPivot(FVector2D(1.f, 1.f));
 	Panel->SetVisibility(ESlateVisibility::Collapsed);
@@ -898,7 +851,7 @@ void USOHUDWidget::CreateAmmoPanel()
 	USizeBox* DividerBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	DividerBox->SetWidthOverride(2.5f);
 	UBorder* Divider = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Divider->SetBrush(MakeHudBrush(InkSoft, InkSoft, 0.f, FVector4(1.f, 1.f, 1.f, 1.f)));
+	Divider->SetBrush(SOUI::MakeBrush(InkSoft, InkSoft, 0.f, FVector4(1.f, 1.f, 1.f, 1.f)));
 	DividerBox->SetContent(Divider);
 	if (UHorizontalBoxSlot* DividerSlot = Row->AddChildToHorizontalBox(DividerBox))
 	{
@@ -913,7 +866,7 @@ void USOHUDWidget::CreateAmmoPanel()
 	}
 
 	UHorizontalBox* MagRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	AmmoMagText = MakeNumber(34, HudInk);
+	AmmoMagText = MakeNumber(34, SOUI::Ink);
 	AmmoMagText->SetRenderTransformPivot(FVector2D(1.f, 1.f));
 	AmmoCapText = MakeNumber(16, InkSoft);
 	if (UHorizontalBoxSlot* MagSlot = MagRow->AddChildToHorizontalBox(AmmoMagText))
@@ -933,7 +886,7 @@ void USOHUDWidget::CreateAmmoPanel()
 	UHorizontalBox* ReserveRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	AmmoReserveIcon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("AmmoReserveIcon"));
 	AmmoReserveIcon->SetDesiredSizeOverride(FVector2D(20.f, 20.f));
-	AmmoReserveText = MakeNumber(15, HudInk);
+	AmmoReserveText = MakeNumber(15, SOUI::Ink);
 	if (UHorizontalBoxSlot* ReserveIconSlot = ReserveRow->AddChildToHorizontalBox(AmmoReserveIcon))
 	{
 		ReserveIconSlot->SetVerticalAlignment(VAlign_Center);
@@ -1057,8 +1010,8 @@ void USOHUDWidget::UpdateAmmoPanel(float DeltaTime)
 			AmmoPunch = 1.f; // 쏘거나 충전하면 숫자가 톡 튄다
 		}
 		const float Fraction = Cap > 0 ? static_cast<float>(Mag) / Cap : 0.f;
-		const FLinearColor MagColor = Mag <= 0 ? HudAlert
-			: (Fraction <= AmmoLowFraction ? HudAccent : HudInk);
+		const FLinearColor MagColor = Mag <= 0 ? SOUI::Alert
+			: (Fraction <= AmmoLowFraction ? SOUI::Accent : SOUI::Ink);
 		AmmoMagText->SetText(FText::AsNumber(Mag));
 		AmmoMagText->SetColorAndOpacity(FSlateColor(MagColor));
 		AmmoCapText->SetText(FText::Format(NSLOCTEXT("SOHUD", "AmmoCap", "/ {0}"), FText::AsNumber(Cap)));
@@ -1069,7 +1022,7 @@ void USOHUDWidget::UpdateAmmoPanel(float DeltaTime)
 	if (Reserve != LastAmmoReserve || Kind != LastAmmoKind)
 	{
 		AmmoReserveText->SetText(FText::AsNumber(Reserve));
-		AmmoReserveText->SetColorAndOpacity(FSlateColor(Reserve <= 0 ? HudAlert : HudInk));
+		AmmoReserveText->SetColorAndOpacity(FSlateColor(Reserve <= 0 ? SOUI::Alert : SOUI::Ink));
 		LastAmmoReserve = Reserve;
 	}
 	LastAmmoKind = Kind;
@@ -1119,19 +1072,20 @@ void USOHUDWidget::UpdateHandBar(float DeltaTime)
 	UpdateEmptyFlash(BondSlotBG.Get(), BondSlotBrush, BondGun.IsValid() && BondGun->IsEquipped() && BondGun->GetMagazine() <= 0, bBondSlotFlashing);
 	UpdateEmptyFlash(NailSlotBG.Get(), NailSlotBrush, NailGun.IsValid() && NailGun->IsEquipped() && NailGun->GetMagazine() <= 0, bNailSlotFlashing);
 
-	// 본드건·네일건 탄창 잔량
-	if (UProgressBar* Bar = BondAmmoBar.Get())
+	// 본드건·네일건 탄창 잔량 (값이 바뀔 때만 바를 다시 그린다)
+	auto ApplyAmmoBar = [](UProgressBar* Bar, int32 Magazine, int32 Capacity, float& LastPercent)
 	{
-		const USOBondGunComponent* Gun = BondGun.Get();
-		const float Capacity = Gun ? static_cast<float>(Gun->GetMagazineCapacity()) : 0.f;
-		Bar->SetPercent(Capacity > 0.f ? FMath::Clamp(Gun->GetMagazine() / Capacity, 0.f, 1.f) : 0.f);
-	}
-	if (UProgressBar* Bar = NailAmmoBar.Get())
-	{
-		const USONailGunComponent* Nail = NailGun.Get();
-		const float Capacity = Nail ? static_cast<float>(Nail->GetMagazineCapacity()) : 0.f;
-		Bar->SetPercent(Capacity > 0.f ? FMath::Clamp(Nail->GetMagazine() / Capacity, 0.f, 1.f) : 0.f);
-	}
+		const float Percent = Capacity > 0 ? FMath::Clamp(static_cast<float>(Magazine) / Capacity, 0.f, 1.f) : 0.f;
+		if (Bar && Percent != LastPercent)
+		{
+			LastPercent = Percent;
+			Bar->SetPercent(Percent);
+		}
+	};
+	const USOBondGunComponent* Gun = BondGun.Get();
+	ApplyAmmoBar(BondAmmoBar.Get(), Gun ? Gun->GetMagazine() : 0, Gun ? Gun->GetMagazineCapacity() : 0, LastBondAmmoPercent);
+	const USONailGunComponent* Nail = NailGun.Get();
+	ApplyAmmoBar(NailAmmoBar.Get(), Nail ? Nail->GetMagazine() : 0, Nail ? Nail->GetMagazineCapacity() : 0, LastNailAmmoPercent);
 }
 
 UScaleBox* USOHUDWidget::WrapInScaleBox(UWidget* Group, float Scale)
@@ -1352,7 +1306,9 @@ void USOHUDWidget::ResetCachedState()
 	bLastJoining = false;
 	LastJoinProgress = -1.f;
 	bHasPrompt = false;
-	LastPrompt.Reset();
+	LastPromptSpec = FPromptSpec();
+	LastBondAmmoPercent = -1.f;
+	LastNailAmmoPercent = -1.f;
 }
 
 // 스태미나는 로컬 PlayerState에서 계산되므로 로컬 값을 그대로 읽음
@@ -1568,17 +1524,15 @@ void USOHUDWidget::UpdateJoinAndPrompt()
 	// 조준점은 항상 보인다 (✓/✗ 는 그 위에 겹쳐 그린다)
 	SetCrosshairState(Crosshair);
 
-	const FString Signature = Spec.Signature();
-	if (bHasPrompt && Signature == LastPrompt)
+	if (bHasPrompt && Spec.SameAs(LastPromptSpec))
 	{
 		return;
 	}
 
 	bHasPrompt = true;
-	LastPrompt = Signature;
+	LastPromptSpec = Spec;
 
 	ApplyPromptSpec(Spec);
-	SetInteractionPrompt(FText::GetEmpty()); // 예전 글자 알약은 쓰지 않는다
 }
 
 void USOHUDWidget::BindMaterialInteraction(APawn* Pawn)

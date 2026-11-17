@@ -17,47 +17,15 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/GameInstance.h"
 #include "Tests/Network/NetworkTestSessionSubsystem.h"
+#include "UI/SOUIStyle.h"
 
 namespace
 {
-	// HUD·일시정지 메뉴와 같은 팔레트
-	const FLinearColor MenuPaper(FColor(0xF3, 0xE9, 0xD2));
-	const FLinearColor MenuPaperPressed(FColor(0xE6, 0xD8, 0xBA));
-	const FLinearColor MenuInk(FColor(0x3B, 0x2A, 0x1E));
-	const FLinearColor MenuInkPressed(FColor(0x2A, 0x1E, 0x15));
-	const FLinearColor MenuAccent(FColor(0xE0, 0x78, 0x2F));
-	const FLinearColor MenuInkSoft = MenuInk.CopyWithNewOpacity(0.6f);
-
-	FSlateBrush MakeMenuBrush(const FLinearColor& Fill, const FLinearColor& Outline, float OutlineWidth, const FVector4& Radii)
-	{
-		FSlateBrush Brush;
-		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
-		Brush.TintColor = FSlateColor(Fill);
-		Brush.OutlineSettings = FSlateBrushOutlineSettings(Radii, FSlateColor(Outline), OutlineWidth);
-		Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-		return Brush;
-	}
-
-	FSlateBrush MakeMenuBrush(const FLinearColor& Fill, const FLinearColor& Outline, float OutlineWidth, float Radius)
-	{
-		return MakeMenuBrush(Fill, Outline, OutlineWidth, FVector4(Radius, Radius, Radius, Radius));
-	}
-
-	FSlateFontInfo MakeMenuFont(int32 Size, int32 LetterSpacing = 0)
-	{
-		FSlateFontInfo Font;
-		Font.FontObject = LoadObject<UObject>(nullptr, TEXT("/Engine/EngineFonts/Roboto.Roboto"));
-		Font.TypefaceFontName = TEXT("Bold");
-		Font.Size = Size;
-		Font.LetterSpacing = LetterSpacing;
-		return Font;
-	}
-
 	UTextBlock* MakeMenuText(UWidgetTree* Tree, const FText& Text, int32 Size, const FLinearColor& Color)
 	{
 		UTextBlock* Block = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 		Block->SetText(Text);
-		Block->SetFont(MakeMenuFont(Size));
+		Block->SetFont(SOUI::MakeFont(Size));
 		Block->SetColorAndOpacity(FSlateColor(Color));
 		Block->SetShadowColorAndOpacity(FLinearColor::Transparent);
 		return Block;
@@ -67,7 +35,7 @@ namespace
 	UBorder* MakeCard(UWidgetTree* Tree, const FMargin& Padding)
 	{
 		UBorder* Card = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		Card->SetBrush(MakeMenuBrush(MenuPaper, MenuInk, 2.5f, FVector4(18.f, 22.f, 17.f, 20.f)));
+		Card->SetBrush(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.5f, FVector4(18.f, 22.f, 17.f, 20.f)));
 		Card->SetPadding(Padding);
 		return Card;
 	}
@@ -77,7 +45,7 @@ namespace
 		USizeBox* Box = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 		Box->SetHeightOverride(2.f);
 		UBorder* Line = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		Line->SetBrush(MakeMenuBrush(MenuInkSoft, FLinearColor::Transparent, 0.f, 1.f));
+		Line->SetBrush(SOUI::MakeBrush(SOUI::InkSoft, FLinearColor::Transparent, 0.f, 1.f));
 		Box->SetContent(Line);
 		return Box;
 	}
@@ -92,10 +60,10 @@ void USOMainMenuRoomEntry::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	FButtonStyle Style;
-	Style.SetNormal(MakeMenuBrush(MenuPaper, MenuInk, 2.f, 12.f));
-	Style.SetHovered(MakeMenuBrush(MenuPaper, MenuAccent, 3.f, 12.f));
-	Style.SetPressed(MakeMenuBrush(MenuPaperPressed, MenuAccent, 3.f, 12.f));
-	Style.SetDisabled(MakeMenuBrush(MenuPaper, MenuInkSoft, 2.f, 12.f));
+	Style.SetNormal(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.f, 12.f));
+	Style.SetHovered(SOUI::MakeBrush(SOUI::Paper, SOUI::Accent, 3.f, 12.f));
+	Style.SetPressed(SOUI::MakeBrush(SOUI::PaperPressed, SOUI::Accent, 3.f, 12.f));
+	Style.SetDisabled(SOUI::MakeBrush(SOUI::Paper, SOUI::InkSoft, 2.f, 12.f));
 	Style.SetNormalPadding(FMargin(0.f));
 	Style.SetPressedPadding(FMargin(0.f));
 
@@ -117,7 +85,7 @@ void USOMainMenuRoomEntry::NativeOnInitialized()
 		RowSlot->SetVerticalAlignment(VAlign_Center);
 	}
 
-	NameText = MakeMenuText(WidgetTree, FText::GetEmpty(), 20, MenuInk);
+	NameText = MakeMenuText(WidgetTree, FText::GetEmpty(), 20, SOUI::Ink);
 	NameText->SetClipping(EWidgetClipping::ClipToBounds);
 	if (UHorizontalBoxSlot* NameSlot = Row->AddChildToHorizontalBox(NameText))
 	{
@@ -125,7 +93,7 @@ void USOMainMenuRoomEntry::NativeOnInitialized()
 		NameSlot->SetVerticalAlignment(VAlign_Center);
 	}
 
-	CountText = MakeMenuText(WidgetTree, FText::GetEmpty(), 17, MenuInkSoft);
+	CountText = MakeMenuText(WidgetTree, FText::GetEmpty(), 17, SOUI::InkSoft);
 	if (UHorizontalBoxSlot* CountSlot = Row->AddChildToHorizontalBox(CountText))
 	{
 		CountSlot->SetVerticalAlignment(VAlign_Center);
@@ -133,9 +101,9 @@ void USOMainMenuRoomEntry::NativeOnInitialized()
 	}
 
 	UBorder* JoinChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	JoinChip->SetBrush(MakeMenuBrush(MenuInk, FLinearColor::Transparent, 0.f, 9.f));
+	JoinChip->SetBrush(SOUI::MakeBrush(SOUI::Ink, FLinearColor::Transparent, 0.f, 9.f));
 	JoinChip->SetPadding(FMargin(16.f, 5.f, 16.f, 6.f));
-	JoinChip->SetContent(MakeMenuText(WidgetTree, NSLOCTEXT("SOMainMenu", "Join", "참가"), 17, MenuPaper));
+	JoinChip->SetContent(MakeMenuText(WidgetTree, NSLOCTEXT("SOMainMenu", "Join", "참가"), 17, SOUI::Paper));
 	if (UHorizontalBoxSlot* JoinSlot = Row->AddChildToHorizontalBox(JoinChip))
 	{
 		JoinSlot->SetVerticalAlignment(VAlign_Center);
@@ -248,8 +216,8 @@ void USOMainMenuWidget::BuildLayout()
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Main->SetContent(Column);
 
-	UTextBlock* Title = MakeMenuText(WidgetTree, TitleText, 62, MenuInk);
-	Title->SetFont(MakeMenuFont(62, 60));
+	UTextBlock* Title = MakeMenuText(WidgetTree, TitleText, 62, SOUI::Ink);
+	Title->SetFont(SOUI::MakeFont(62, 60));
 	Column->AddChildToVerticalBox(Title);
 
 	// 타이틀 밑 주황 밑줄
@@ -257,7 +225,7 @@ void USOMainMenuWidget::BuildLayout()
 	Underline->SetWidthOverride(64.f);
 	Underline->SetHeightOverride(5.f);
 	UBorder* UnderlineFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	UnderlineFill->SetBrush(MakeMenuBrush(MenuAccent, FLinearColor::Transparent, 0.f, 2.5f));
+	UnderlineFill->SetBrush(SOUI::MakeBrush(SOUI::Accent, FLinearColor::Transparent, 0.f, 2.5f));
 	Underline->SetContent(UnderlineFill);
 	if (UVerticalBoxSlot* UnderlineSlot = Column->AddChildToVerticalBox(Underline))
 	{
@@ -279,7 +247,7 @@ void USOMainMenuWidget::BuildLayout()
 	UHorizontalBox* StatusRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Column->AddChildToVerticalBox(StatusRow);
 
-	StatusText = MakeMenuText(WidgetTree, FText::GetEmpty(), 16, MenuInkSoft);
+	StatusText = MakeMenuText(WidgetTree, FText::GetEmpty(), 16, SOUI::InkSoft);
 	StatusText->SetAutoWrapText(true);
 	if (UHorizontalBoxSlot* StatusSlot = StatusRow->AddChildToHorizontalBox(StatusText))
 	{
@@ -288,16 +256,16 @@ void USOMainMenuWidget::BuildLayout()
 	}
 
 	FButtonStyle LinkStyle;
-	LinkStyle.SetNormal(MakeMenuBrush(FLinearColor::Transparent, MenuInkSoft, 1.5f, 8.f));
-	LinkStyle.SetHovered(MakeMenuBrush(FLinearColor::Transparent, MenuAccent, 2.f, 8.f));
-	LinkStyle.SetPressed(MakeMenuBrush(MenuPaperPressed, MenuAccent, 2.f, 8.f));
-	LinkStyle.SetDisabled(MakeMenuBrush(FLinearColor::Transparent, MenuInkSoft, 1.5f, 8.f));
+	LinkStyle.SetNormal(SOUI::MakeBrush(FLinearColor::Transparent, SOUI::InkSoft, 1.5f, 8.f));
+	LinkStyle.SetHovered(SOUI::MakeBrush(FLinearColor::Transparent, SOUI::Accent, 2.f, 8.f));
+	LinkStyle.SetPressed(SOUI::MakeBrush(SOUI::PaperPressed, SOUI::Accent, 2.f, 8.f));
+	LinkStyle.SetDisabled(SOUI::MakeBrush(FLinearColor::Transparent, SOUI::InkSoft, 1.5f, 8.f));
 	LinkStyle.SetNormalPadding(FMargin(12.f, 5.f));
 	LinkStyle.SetPressedPadding(FMargin(12.f, 5.f));
 	CleanupButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
 	CleanupButton->SetStyle(LinkStyle);
 	CleanupButton->SetToolTipText(NSLOCTEXT("SOMainMenu", "CleanupTip", "방 만들기·찾기가 안 될 때 남은 세션을 정리합니다"));
-	CleanupButton->AddChild(MakeMenuText(WidgetTree, NSLOCTEXT("SOMainMenu", "Cleanup", "세션 정리"), 15, MenuInkSoft));
+	CleanupButton->AddChild(MakeMenuText(WidgetTree, NSLOCTEXT("SOMainMenu", "Cleanup", "세션 정리"), 15, SOUI::InkSoft));
 	if (UHorizontalBoxSlot* CleanupSlot = StatusRow->AddChildToHorizontalBox(CleanupButton))
 	{
 		CleanupSlot->SetVerticalAlignment(VAlign_Center);
@@ -321,13 +289,13 @@ void USOMainMenuWidget::BuildLayout()
 	UVerticalBox* RoomsColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Rooms->SetContent(RoomsColumn);
 
-	RoomsTitleText = MakeMenuText(WidgetTree, NSLOCTEXT("SOMainMenu", "Rooms", "방 목록"), 26, MenuInk);
+	RoomsTitleText = MakeMenuText(WidgetTree, NSLOCTEXT("SOMainMenu", "Rooms", "방 목록"), 26, SOUI::Ink);
 	if (UVerticalBoxSlot* RoomsTitleSlot = RoomsColumn->AddChildToVerticalBox(RoomsTitleText))
 	{
 		RoomsTitleSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 	}
 
-	RoomsEmptyText = MakeMenuText(WidgetTree, FText::GetEmpty(), 18, MenuInkSoft);
+	RoomsEmptyText = MakeMenuText(WidgetTree, FText::GetEmpty(), 18, SOUI::InkSoft);
 	RoomsEmptyText->SetAutoWrapText(true);
 	if (UVerticalBoxSlot* EmptySlot = RoomsColumn->AddChildToVerticalBox(RoomsEmptyText))
 	{
@@ -347,16 +315,16 @@ void USOMainMenuWidget::BuildLayout()
 UButton* USOMainMenuWidget::MakeMenuButton(UVerticalBox* Parent, const FText& Label, bool bPrimary)
 {
 	// 일시정지 메뉴와 같은 규칙: 주 버튼은 잉크로 채움, 나머지는 테두리만. 올리면 테두리가 주황
-	const FLinearColor Fill = bPrimary ? MenuInk : MenuPaper;
-	const FLinearColor PressedFill = bPrimary ? MenuInkPressed : MenuPaperPressed;
-	const FLinearColor TextColor = bPrimary ? MenuPaper : MenuInk;
+	const FLinearColor Fill = bPrimary ? SOUI::Ink : SOUI::Paper;
+	const FLinearColor PressedFill = bPrimary ? SOUI::InkPressed : SOUI::PaperPressed;
+	const FLinearColor TextColor = bPrimary ? SOUI::Paper : SOUI::Ink;
 	constexpr float Radius = 15.f;
 
 	FButtonStyle Style;
-	Style.SetNormal(MakeMenuBrush(Fill, MenuInk, 2.f, Radius));
-	Style.SetHovered(MakeMenuBrush(Fill, MenuAccent, 3.f, Radius));
-	Style.SetPressed(MakeMenuBrush(PressedFill, MenuAccent, 3.f, Radius));
-	Style.SetDisabled(MakeMenuBrush(Fill, MenuInk, 2.f, Radius));
+	Style.SetNormal(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
+	Style.SetHovered(SOUI::MakeBrush(Fill, SOUI::Accent, 3.f, Radius));
+	Style.SetPressed(SOUI::MakeBrush(PressedFill, SOUI::Accent, 3.f, Radius));
+	Style.SetDisabled(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
 	Style.SetNormalPadding(FMargin(0.f));
 	Style.SetPressedPadding(FMargin(0.f));
 
@@ -444,9 +412,21 @@ void USOMainMenuWidget::Refresh()
 		RoomsCard->SetRenderOpacity(0.f);
 	}
 
-	RoomList->ClearChildren();
+	// 방 목록 줄은 검색 결과가 실제로 바뀔 때만 다시 만든다 (상태 문구만 바뀔 때는 그대로)
 	const int32 Count = (Sessions && !bBusy) ? Sessions->GetResultCount() : 0;
+	TArray<FString> RoomLabels;
+	RoomLabels.Reserve(Count);
 	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		RoomLabels.Add(Sessions->GetResultLabel(Index));
+	}
+	const bool bRoomsChanged = RoomLabels != LastRoomLabels;
+	if (bRoomsChanged)
+	{
+		LastRoomLabels = MoveTemp(RoomLabels);
+		RoomList->ClearChildren();
+	}
+	for (int32 Index = 0; bRoomsChanged && Index < Count; ++Index)
 	{
 		USOMainMenuRoomEntry* Entry = CreateWidget<USOMainMenuRoomEntry>(GetOwningPlayer(), USOMainMenuRoomEntry::StaticClass());
 		if (!Entry)
