@@ -106,7 +106,4 @@ struct FSOLevelBalanceRow : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gust")
 	float GustMultiplier = 3.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Resource")
-	int32 TotalResourceCount = 30;
 };

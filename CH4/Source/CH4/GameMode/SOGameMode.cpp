@@ -380,8 +380,7 @@ void ASOGameMode::HandleMatchIsWaitingToStart()
 	RescueIds.Reset();
 
 	const int32 MatchId = SOGameState->GetMatchId();
-	const FSOLevelBalanceRow* BalanceRow = GetBalance();
-	ResourceSpawner->SpawnResources(MatchId, BalanceRow ? BalanceRow->TotalResourceCount : 0);
+	ResourceSpawner->SpawnResources(MatchId);
 	OnResourcesSpawned.Broadcast(ResourceSpawner->GetResources(), MatchId);
 	if (bRequireClientReadiness)
 	{
