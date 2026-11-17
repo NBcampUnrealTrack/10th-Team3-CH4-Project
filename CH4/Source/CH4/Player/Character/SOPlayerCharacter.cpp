@@ -17,6 +17,7 @@
 #include "Player/Component/SOExtendHandComponent.h"
 #include "Player/Component/SOBondGunComponent.h"
 #include "Player/Component/SONailGunComponent.h"
+#include "Player/Component/SOCharacterMovementComponent.h"
 #include "UI/SOHUDWidget.h"
 
 // 혼자 PIE 두 창으로 테스트할 때: 1이면 좌클릭이 받치기 토글 (누르면 받치고, 다시 누르면 다시 든다)
@@ -27,7 +28,8 @@ static TAutoConsoleVariable<bool> CVarSupportToggle(
 	ECVF_Cheat);
 
 
-ASOPlayerCharacter::ASOPlayerCharacter()
+ASOPlayerCharacter::ASOPlayerCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<USOCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	PrimaryActorTick.bCanEverTick = false;
 
@@ -414,7 +416,7 @@ void ASOPlayerCharacter::HandleJumpInput(const FInputActionValue& InValue)
 		if (ParkourComp->GetbIsGrabbed())
 		{
 			ParkourComp->DetachLedge();
-			FVector Velocity = FVector(0.0f, 0.0f, 550.f);
+			FVector Velocity = FVector(0.0f, 0.0f, 600.f);
 			LaunchCharacter(Velocity, false, true);
 			if (!HasAuthority())
 			{
@@ -463,6 +465,9 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 			{
 				SetSprint(true);
 				SetState(ECurrentPlayerState::Run);
+				CurrentAnimSpeed = AnimSpeed;
+				Server_GetAnimSpeed(AnimSpeed);
+
 				PS->StartDrain(20.0f);
 			}
 		}
@@ -472,6 +477,8 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 			{
 				SetSprint(false);
 				SetState(ECurrentPlayerState::Wake);
+				CurrentAnimSpeed = 0;
+				Server_GetAnimSpeed(0);
 				PS->StartRegenStamina();
 			}
 		}
@@ -955,6 +962,11 @@ void ASOPlayerCharacter::SetSprint(bool Temp)
 void ASOPlayerCharacter::ApplySprint(bool Temp)
 {
 	GetCharacterMovement()->MaxWalkSpeed = Temp ? RunSpeed : NormalSpeed;
+}
+
+void ASOPlayerCharacter::Server_GetAnimSpeed_Implementation(float Temp)
+{
+	CurrentAnimSpeed = Temp;
 }
 
 void ASOPlayerCharacter::Server_SetSprint_Implementation(bool Temp)

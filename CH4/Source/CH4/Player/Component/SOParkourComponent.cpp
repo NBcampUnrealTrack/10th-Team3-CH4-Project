@@ -117,7 +117,7 @@ void USOParkourComponent::GrabTrace()
 
 			float GrabHeight = (Origin.Z + BoxExtent.Z) - OwnerActor->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 5.0f;
 
-			FVector GrabOffset = ForwardVec * 70.0f;
+			FVector GrabOffset = ForwardVec * 50.0f;
 			TargetGrabLocation = FVector(WallHit.ImpactPoint.X - GrabOffset.X, WallHit.ImpactPoint.Y - GrabOffset.Y, GrabHeight);
 
 			TargetGrabRotation = (WallHit.ImpactNormal * -1.0f).Rotation();

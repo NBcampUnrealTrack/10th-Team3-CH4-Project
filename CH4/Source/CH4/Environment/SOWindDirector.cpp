@@ -6,6 +6,8 @@
 #include "Environment/SOEnvironmentLibrary.h"
 #include "Environment/SOWaterRise.h"
 #include "GameMode/SOGameState.h"
+#include "GameFramework/Character.h"
+#include "Player/Component/SOCharacterMovementComponent.h"
 #include "SOLogChannels.h"
 
 ASOWindDirector::ASOWindDirector()
@@ -162,6 +164,49 @@ void ASOWindDirector::ResetGusts()
 	ApplyTimer = 0.f;
 }
 
+float ASOWindDirector::GetGustFraction(float Time, float MoveDuration, float Interval, float Duration)
+{
+	if (Interval <= 0.f || Duration <= 0.f || Time < Interval)
+	{
+		return 0.f;
+	}
+	Duration = FMath::Min(Duration, Interval);
+	if (MoveDuration <= UE_SMALL_NUMBER)
+	{
+		return FMath::Fmod(Time, Interval) < Duration ? 1.f : 0.f;
+	}
+	// Integrate exposure so a recovered/lost packet crossing a gust boundary produces
+	// the same displacement as the client's individual moves. The first gust is at Interval.
+	const auto Exposure = [Interval, Duration](double EndTime)
+	{
+		const double SinceFirstGust = FMath::Max(0.0, EndTime - Interval);
+		return FMath::FloorToDouble(SinceFirstGust / Interval) * Duration
+			+ FMath::Min(FMath::Fmod(SinceFirstGust, static_cast<double>(Interval)), static_cast<double>(Duration));
+	};
+	return FMath::Clamp(static_cast<float>((Exposure(Time) - Exposure(static_cast<double>(Time) - MoveDuration)) / MoveDuration), 0.f, 1.f);
+}
+
+FVector ASOWindDirector::GetCharacterWindVelocityAtTime(const APawn* Pawn, float Time, float MoveDuration) const
+{
+	const FSOLevelBalanceRow* Row = Balance.GetRow<FSOLevelBalanceRow>(TEXT("SOWindDirector"));
+	if (!Pawn || !Row || !FMath::IsFinite(Time) || Time < 0.f)
+	{
+		return FVector::ZeroVector;
+	}
+	const FVector Location = Pawn->GetActorLocation();
+	const float Scale = GetWindScale(Location.Z);
+	const FBox LocalArea(-Area->GetUnscaledBoxExtent(), Area->GetUnscaledBoxExtent());
+	if (Scale <= 0.f || (WaterRise && Location.Z < WaterRise->GetWaterZWithWaveAtTime(Time))
+		|| !LocalArea.IsInsideOrOn(Area->GetComponentTransform().InverseTransformPosition(Location))
+		|| IsSheltered(Location, Pawn))
+	{
+		return FVector::ZeroVector;
+	}
+	const float GustFraction = GetGustFraction(Time, MoveDuration, Row->GustInterval, Row->GustDuration);
+	return GetActorForwardVector().GetSafeNormal2D() * Row->WindCharacterSpeed * Scale
+		* FMath::Lerp(1.f, Row->GustMultiplier, GustFraction);
+}
+
 void ASOWindDirector::EndGust()
 {
 	if (!IsGustActive())
@@ -197,6 +242,13 @@ void ASOWindDirector::ApplyWind(float DeltaSeconds, const FSOLevelBalanceRow& Ba
 	USOEnvironmentLibrary::GetAlivePawns(GetWorld(), Pawns);
 	for (APawn* Pawn : Pawns)
 	{
+		// These characters apply wind inside CMC on both authority and owning client.
+		// Keep the legacy path only for other pawn types, avoiding a second server push.
+		const ACharacter* Character = Cast<ACharacter>(Pawn);
+		if (Character && Cast<USOCharacterMovementComponent>(Character->GetCharacterMovement()))
+		{
+			continue;
+		}
 		const FVector Location = Pawn->GetActorLocation();
 		const float Scale = GetWindScale(Location.Z);
 		if (Scale <= 0.f || Location.Z < WaterZ || !LocalArea.IsInsideOrOn(AreaTransform.InverseTransformPosition(Location)) || IsSheltered(Location, Pawn))
