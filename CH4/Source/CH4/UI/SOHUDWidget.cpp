@@ -45,6 +45,7 @@ namespace
 	const FLinearColor HudPaper(FColor(0xF3, 0xE9, 0xD2));
 	const FLinearColor HudInk(FColor(0x3B, 0x2A, 0x1E));
 	const FLinearColor HudAlert(FColor(0xC9, 0x45, 0x2F));
+	const FLinearColor HudAccent(FColor(0xE0, 0x78, 0x2F));
 
 	FSlateBrush MakeHudBrush(const FLinearColor& Fill, const FLinearColor& Outline, float Width, const FVector4& Radii)
 	{
@@ -735,7 +736,7 @@ void USOHUDWidget::SetCrosshairState(ECrosshairState NewState)
 	switch (NewState)
 	{
 	case ECrosshairState::Target:
-		Color = FLinearColor(FColor(0xE0, 0x78, 0x2F));
+		Color = HudAccent;
 		Size = FVector2D(CrosshairTargetSize);
 		break;
 	case ECrosshairState::Alert:
@@ -1011,12 +1012,20 @@ void USOHUDWidget::UpdateAmmoPanel(float DeltaTime)
 		{
 			AmmoPanel->SetVisibility(ESlateVisibility::Collapsed);
 		}
+		AmmoAppliedAlpha = -1.f; // 다시 나타날 때 처음부터 적용
 		return;
 	}
-	AmmoPanel->SetVisibility(ESlateVisibility::HitTestInvisible);
-	AmmoPanel->SetRenderOpacity(AmmoAlpha);
-	ApplyOutlineAlpha(AmmoOutlines, AmmoAlpha);
-	AmmoPanel->SetRenderTranslation(FVector2D(0.f, (1.f - AmmoAlpha) * 12.f));
+	if (AmmoPanel->GetVisibility() != ESlateVisibility::HitTestInvisible)
+	{
+		AmmoPanel->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (FMath::Abs(AmmoAlpha - AmmoAppliedAlpha) > 0.002f)
+	{
+		AmmoAppliedAlpha = AmmoAlpha;
+		AmmoPanel->SetRenderOpacity(AmmoAlpha);
+		ApplyOutlineAlpha(AmmoOutlines, AmmoAlpha);
+		AmmoPanel->SetRenderTranslation(FVector2D(0.f, (1.f - AmmoAlpha) * 12.f));
+	}
 
 	if (!bShow)
 	{
@@ -1026,7 +1035,13 @@ void USOHUDWidget::UpdateAmmoPanel(float DeltaTime)
 	const int32 Kind = bNail ? 1 : 0;
 	const int32 Mag = bNail ? Nail->GetMagazine() : Gun->GetMagazine();
 	const int32 Cap = bNail ? Nail->GetMagazineCapacity() : Gun->GetMagazineCapacity();
-	const int32 Reserve = CountReserve(bNail);
+	if (bAmmoReserveDirty)
+	{
+		bAmmoReserveDirty = false;
+		CachedReserve[0] = CountReserve(false);
+		CachedReserve[1] = CountReserve(true);
+	}
+	const int32 Reserve = CachedReserve[bNail ? 1 : 0];
 
 	if (Kind != LastAmmoKind)
 	{
@@ -1043,7 +1058,7 @@ void USOHUDWidget::UpdateAmmoPanel(float DeltaTime)
 		}
 		const float Fraction = Cap > 0 ? static_cast<float>(Mag) / Cap : 0.f;
 		const FLinearColor MagColor = Mag <= 0 ? HudAlert
-			: (Fraction <= AmmoLowFraction ? FLinearColor(FColor(0xE0, 0x78, 0x2F)) : HudInk);
+			: (Fraction <= AmmoLowFraction ? HudAccent : HudInk);
 		AmmoMagText->SetText(FText::AsNumber(Mag));
 		AmmoMagText->SetColorAndOpacity(FSlateColor(MagColor));
 		AmmoCapText->SetText(FText::Format(NSLOCTEXT("SOHUD", "AmmoCap", "/ {0}"), FText::AsNumber(Cap)));
@@ -1757,6 +1772,8 @@ void USOHUDWidget::UpdateTeammateBackpack()
 
 void USOHUDWidget::RefreshInventory()
 {
+	bAmmoReserveDirty = true; // 탄창 패널의 예비 수를 다음 갱신 때 다시 센다
+
 	USOInventoryComponent* Inventory = PlayerInventory.Get();
 	ASOBackpack* Backpack = Inventory ? Inventory->GetEquippedBackpack() : nullptr;
 	USOInventoryComponent* NewBackpackInventory = IsValid(Backpack) ? Backpack->GetInventoryComponent() : nullptr;

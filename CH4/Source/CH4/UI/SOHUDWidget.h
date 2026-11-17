@@ -403,6 +403,9 @@ private:
 	int32 LastAmmoMag = -1;
 	int32 LastAmmoCap = -1;
 	int32 LastAmmoReserve = -1;
+	float AmmoAppliedAlpha = -1.f;	// 마지막으로 패널에 넣은 투명도 (바뀔 때만 다시 넣는다)
+	bool bAmmoReserveDirty = true;	// 인벤토리가 바뀌면 true → 예비 수를 다시 센다
+	int32 CachedReserve[2] = { 0, 0 };	// [0] 본드, [1] 못
 	float AmmoPunch = 0.f;			// 탄창 숫자가 바뀔 때 톡 튀는 정도
 
 	// 화면 오른쪽 아래 모서리에서 떨어진 거리
