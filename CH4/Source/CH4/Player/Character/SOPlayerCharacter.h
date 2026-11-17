@@ -128,11 +128,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	float AnimSpeed;
 
+	UPROPERTY(Replicated)
 	float CurrentAnimSpeed;
 protected:
 	virtual void BeginPlay() override;
 
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+
+	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
 
 	virtual void Landed(const FHitResult& Hit) override;
 
