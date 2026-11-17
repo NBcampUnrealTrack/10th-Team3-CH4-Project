@@ -401,6 +401,8 @@ private:
 	float ClientBlendDuration = 0.0f;
 	float ClientBlendElapsed = 0.0f;
 	bool bHasClientSample = false;
+	// 마지막 샘플까지 보간을 끝냈는지. 끝났으면 다음 샘플이 올 때까지 위치를 다시 넣지 않는다
+	bool bClientBlendDone = false;
 
 	FVector SupportedReachOffset = FVector::ZeroVector;
 	FQuat CarryTargetRotation = FQuat::Identity;
