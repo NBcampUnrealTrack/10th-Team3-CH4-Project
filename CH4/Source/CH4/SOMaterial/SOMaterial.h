@@ -399,6 +399,13 @@ private:
 	void SlideOffPawn(const UCapsuleComponent& Capsule);
 	void CheckSleepingPawnSupport();
 	void UpdateClientPose(float DeltaSeconds);
+	void TickPose(float DeltaSeconds);
+
+	// 가만히 있는 판자(바닥에서 잠든 판자, 고정된 판자, 보간이 끝난 클라이언트 판자)는 Tick을 끈다.
+	// 다시 움직이거나(서버: 위치가 바뀜, 부딪힘) 새 상태를 받으면(클라: OnRep_Material) WakeTick으로 켠다
+	bool ShouldKeepTicking() const;
+	void WakeTick();
+	void OnMeshTransformUpdated(USceneComponent* UpdatedComponent, EUpdateTransformFlags UpdateTransformFlags, ETeleportType Teleport);
 
 	TOptional<FTransform> LastClearCarryPose;
 	TWeakObjectPtr<UCapsuleComponent> LastPawnContact;

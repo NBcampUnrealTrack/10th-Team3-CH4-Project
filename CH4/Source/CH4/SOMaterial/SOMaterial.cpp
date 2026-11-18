@@ -151,6 +151,7 @@ void ASOMaterial::BeginPlay()
 	{
 		MeshComponent->SetNotifyRigidBodyCollision(true);
 		MeshComponent->OnComponentHit.AddDynamic(this, &ThisClass::OnMaterialHit);
+		MeshComponent->TransformUpdated.AddUObject(this, &ThisClass::OnMeshTransformUpdated);
 	}
 	else
 	{
@@ -432,6 +433,7 @@ void ASOMaterial::SetStateInternal(EMaterialState NewState, ACharacter* NewLeade
 	LastPawnContact.Reset();
 	LastClearCarryPose.Reset();
 
+	WakeTick();
 	RepState.State = NewState;
 	RepState.Leader = NewLeader;
 	RepState.GrabLocalPoint = bNeedsLeader ? NextGrabPoint : FVector::ZeroVector;
@@ -1095,6 +1097,7 @@ void ASOMaterial::ReleaseFromPose(const FTransform& Transform)
 
 void ASOMaterial::PublishPose(bool bForceUpdate)
 {
+	WakeTick();
 	RepState.Location = GetActorLocation();
 	RepState.Rotation = GetActorQuat();
 	RepState.SampleTime = GetWorld()->GetTimeSeconds();
@@ -1605,6 +1608,7 @@ void ASOMaterial::NotifyJointsChanged()
 
 void ASOMaterial::OnRep_Material()
 {
+	WakeTick();
 	const FTransform NewPose(RepState.Rotation, RepState.Location, GetActorScale3D());
 	const bool bNewState = !bHasClientSample || LastClientRevision != RepState.StateRevision;
 
@@ -1655,6 +1659,7 @@ void ASOMaterial::OnMaterialHit(
 	UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
 	FVector NormalImpulse, const FHitResult& Hit)
 {
+	WakeTick();
 	if (!HasAuthority() || GetState() != EMaterialState::Free || !MeshComponent->IsSimulatingPhysics())
 	{
 		return;
@@ -1720,7 +1725,56 @@ void ASOMaterial::CheckSleepingPawnSupport()
 void ASOMaterial::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	TickPose(DeltaSeconds);
 
+	if (!ShouldKeepTicking())
+	{
+		SetActorTickEnabled(false);
+	}
+}
+
+bool ASOMaterial::ShouldKeepTicking() const
+{
+	if (!HasAuthority())
+	{
+		// 클라이언트: 들고 있는 판자는 미리보기 표시를 매 프레임 갱신, 그 외에는 보간이 남아 있을 때만
+		return GetState() == EMaterialState::Carried || (bHasClientSample && !bClientBlendDone);
+	}
+
+	const bool bPosePublished =
+		RepState.Location.Equals(GetActorLocation(), 0.1) &&
+		RepState.Rotation.Equals(GetActorQuat(), 0.001);
+
+	switch (GetState())
+	{
+	case EMaterialState::Free:
+		// 잠들었고, 잠든 상태를 이미 보냈고, 올라탄 사람을 지켜볼 필요도 없을 때만 쉰다
+		return !bPosePublished || bWatchPawnContact || bWasAwake || MeshComponent->IsAnyRigidBodyAwake();
+	case EMaterialState::Joined:
+	case EMaterialState::Cantilever:
+		return !bPosePublished;
+	default:
+		// 운반, 지지, 놓기 대기는 매 프레임 처리가 필요하다
+		return true;
+	}
+}
+
+void ASOMaterial::WakeTick()
+{
+	if (!IsActorTickEnabled())
+	{
+		SetActorTickEnabled(true);
+	}
+}
+
+void ASOMaterial::OnMeshTransformUpdated(USceneComponent* UpdatedComponent, EUpdateTransformFlags UpdateTransformFlags, ETeleportType Teleport)
+{
+	// 물리로 밀리거나 코드가 옮기면 위치를 다시 보내야 하므로 깨운다 (서버만 바인딩)
+	WakeTick();
+}
+
+void ASOMaterial::TickPose(float DeltaSeconds)
+{
 	if (!HasAuthority())
 	{
 		UpdateClientPose(DeltaSeconds);
