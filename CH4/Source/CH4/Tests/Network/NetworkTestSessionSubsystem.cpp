@@ -20,8 +20,9 @@ namespace
 {
 	const FName ProjectKey(TEXT("STICK_ON_TEST"));
 	const FString ProjectValue(TEXT("StickOn_NetworkTest_v1"));
-	const FName TestMap(TEXT("/Game/Stick_On/TestMaps/Player_Test/L_TestPlayer"));
-	const FName MenuMap(TEXT("/Game/Project/Tests/Network/L_NetworkMenu"));
+	// 방 만들기 -> 본 게임 맵, 방 나가기·실패 -> 메인 메뉴
+	const FName GameMap(TEXT("/Game/Stick_On/Maps/L_StickOnCity"));
+	const FName MenuMap(TEXT("/Game/Stick_On/Maps/L_MainMenu"));
 }
 
 void UNetworkTestSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -160,7 +161,7 @@ void UNetworkTestSessionSubsystem::OnStarted(FName SessionName, bool bSuccess)
 	}
 	SetStatus(TEXT("방 생성 완료. 테스트 맵으로 이동 중..."), true);
 	const FName Destination = bHostShowcase ? FName(TEXT("/Game/Stick_On/TestMaps/Network/L_CoopShowcase"))
-		: bHostGameplayTest ? FName(TEXT("/Game/Project/Tests/Network/L_NetworkGameplay")) : TestMap;
+		: bHostGameplayTest ? FName(TEXT("/Game/Project/Tests/Network/L_NetworkGameplay")) : GameMap;
 	UGameplayStatics::OpenLevel(this, Destination, true, TEXT("listen"));
 }
 

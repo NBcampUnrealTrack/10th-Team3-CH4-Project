@@ -153,7 +153,6 @@ void USOMainMenuWidget::NativeOnInitialized()
 	HostButton->OnClicked.AddDynamic(this, &ThisClass::HandleHostClicked);
 	FindButton->OnClicked.AddDynamic(this, &ThisClass::HandleFindClicked);
 	QuitButton->OnClicked.AddDynamic(this, &ThisClass::HandleQuitClicked);
-	CleanupButton->OnClicked.AddDynamic(this, &ThisClass::HandleCleanupClicked);
 	SettingsButton->OnClicked.AddDynamic(this, &ThisClass::HandleSettingsClicked);
 }
 
@@ -243,7 +242,7 @@ void USOMainMenuWidget::BuildLayout()
 		DividerSlot->SetPadding(FMargin(0.f, 24.f, 0.f, 14.f));
 	}
 
-	// 상태 문구 (세션 코드의 Status) + 오른쪽에 작은 "세션 정리"
+	// 상태 문구 (세션 코드의 Status)
 	UHorizontalBox* StatusRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Column->AddChildToVerticalBox(StatusRow);
 
@@ -253,23 +252,6 @@ void USOMainMenuWidget::BuildLayout()
 	{
 		StatusSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		StatusSlot->SetVerticalAlignment(VAlign_Center);
-	}
-
-	FButtonStyle LinkStyle;
-	LinkStyle.SetNormal(SOUI::MakeBrush(FLinearColor::Transparent, SOUI::InkSoft, 1.5f, 8.f));
-	LinkStyle.SetHovered(SOUI::MakeBrush(FLinearColor::Transparent, SOUI::Accent, 2.f, 8.f));
-	LinkStyle.SetPressed(SOUI::MakeBrush(SOUI::PaperPressed, SOUI::Accent, 2.f, 8.f));
-	LinkStyle.SetDisabled(SOUI::MakeBrush(FLinearColor::Transparent, SOUI::InkSoft, 1.5f, 8.f));
-	LinkStyle.SetNormalPadding(FMargin(12.f, 5.f));
-	LinkStyle.SetPressedPadding(FMargin(12.f, 5.f));
-	CleanupButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-	CleanupButton->SetStyle(LinkStyle);
-	CleanupButton->SetToolTipText(NSLOCTEXT("SOMainMenu", "CleanupTip", "방 만들기·찾기가 안 될 때 남은 세션을 정리합니다"));
-	CleanupButton->AddChild(MakeMenuText(WidgetTree, NSLOCTEXT("SOMainMenu", "Cleanup", "세션 정리"), 15, SOUI::InkSoft));
-	if (UHorizontalBoxSlot* CleanupSlot = StatusRow->AddChildToHorizontalBox(CleanupButton))
-	{
-		CleanupSlot->SetVerticalAlignment(VAlign_Center);
-		CleanupSlot->SetPadding(FMargin(10.f, 0.f, 0.f, 0.f));
 	}
 
 	// ---- 방 목록 카드 ----
@@ -390,7 +372,7 @@ void USOMainMenuWidget::Refresh()
 	}
 
 	// 진행 중엔 버튼을 잠그고 흐리게 (종료는 언제든 누를 수 있다)
-	for (UButton* Button : { HostButton.Get(), FindButton.Get(), CleanupButton.Get() })
+	for (UButton* Button : { HostButton.Get(), FindButton.Get() })
 	{
 		if (Button)
 		{
@@ -470,16 +452,6 @@ void USOMainMenuWidget::HandleFindClicked()
 	{
 		bShowRooms = true;
 		Sessions->FindSessions();
-		Refresh();
-	}
-}
-
-void USOMainMenuWidget::HandleCleanupClicked()
-{
-	if (Sessions && !Sessions->bBusy && !Sessions->IsLeaving())
-	{
-		bShowRooms = false;
-		Sessions->LeaveSession();
 		Refresh();
 	}
 }
