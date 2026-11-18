@@ -14,6 +14,15 @@
 #include "InputMappingContext.h"
 #include "UI/SOHUDWidget.h"
 #include "UI/SOPauseMenuWidget.h"
+#include "Cinematics/SOCinematicSubsystem.h"
+
+void ASOPlayerController::ClientPlayIntro_Implementation()
+{
+	if (USOCinematicSubsystem* Cinematics = GetWorld() ? GetWorld()->GetSubsystem<USOCinematicSubsystem>() : nullptr)
+	{
+		Cinematics->PlayIntroLocal();
+	}
+}
 
 void ASOPlayerController::BeginPlay()
 {

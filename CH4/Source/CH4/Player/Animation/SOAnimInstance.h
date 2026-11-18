@@ -56,4 +56,9 @@ protected:
 public:
 	void SetLeftHandLoc(FVector Loc) { LeftHandLoc = Loc; }
 	FVector GetLeftHandLoc() { return LeftHandLoc; }
+
+	void SetSpeed(float Temp) { Speed = Temp; }
+	void SetIsLedgeGrab(bool Temp) { bIsLedgeGrab = Temp; }
+	void SetIsPipeGrab(bool Temp) { bIsPipeGrab = Temp; }
+	
 };

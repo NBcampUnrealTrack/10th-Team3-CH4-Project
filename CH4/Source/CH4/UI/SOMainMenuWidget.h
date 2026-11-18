@@ -2,7 +2,7 @@
 // SOMainMenuWidget.h
 //
 // [역할]
-//   메인 메뉴 화면. 방 만들기 / 방 찾기(목록에서 참가) / 게임 종료 / 세션 정리.
+//   메인 메뉴 화면. 방 만들기 / 방 찾기(목록에서 참가) / 설정 / 게임 종료.
 //   UI만 담당하고, 실제 Steam 세션 처리는 팀원의 UNetworkTestSessionSubsystem을 그대로 호출한다.
 //
 // [연결된 곳]
@@ -99,8 +99,6 @@ private:
 	UFUNCTION()
 	void HandleSettingsClicked();
 
-	UFUNCTION()
-	void HandleCleanupClicked();
 
 	// 세션 상태가 바뀔 때마다 (OnChanged) 버튼·상태 문구·방 목록을 다시 그린다
 	UFUNCTION()
@@ -130,8 +128,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> SettingsButton;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UButton> CleanupButton;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StatusText;

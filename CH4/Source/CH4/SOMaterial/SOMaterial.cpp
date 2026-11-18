@@ -132,12 +132,20 @@ void ASOMaterial::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(ThisClass, DismantleCount);
 	DOREPLIFETIME(ThisClass, PieceScale);
 	DOREPLIFETIME(ThisClass, NailMarks);
+	DOREPLIFETIME_CONDITION(ThisClass, MeshVariant, COND_InitialOnly);
 }
 
 void ASOMaterial::BeginPlay()
 {
 	Super::BeginPlay();
 	SetReplicateMovement(false);
+
+	// 판자 종류는 물리·충돌 설정 전에 정한다 (충돌 모양이 메시를 따른다)
+	if (HasAuthority() && MeshVariant == INDEX_NONE && MeshVariants.Num() > 0)
+	{
+		MeshVariant = static_cast<int8>(FMath::RandRange(0, FMath::Min(MeshVariants.Num(), 127) - 1));
+	}
+	ApplyMeshVariant();
 
 	if (HasAuthority())
 	{
@@ -1561,6 +1569,24 @@ void ASOMaterial::RefreshNailHeads()
 
 	NailHeadInstances->ClearInstances();
 	NailHeadInstances->AddInstances(Transforms, false, false);
+}
+
+void ASOMaterial::OnRep_MeshVariant()
+{
+	ApplyMeshVariant();
+}
+
+void ASOMaterial::ApplyMeshVariant()
+{
+	if (!MeshVariants.IsValidIndex(MeshVariant))
+	{
+		return;
+	}
+	UStaticMesh* Mesh = MeshVariants[MeshVariant];
+	if (Mesh && MeshComponent->GetStaticMesh() != Mesh)
+	{
+		MeshComponent->SetStaticMesh(Mesh);
+	}
 }
 
 void ASOMaterial::OnRep_PieceScale()

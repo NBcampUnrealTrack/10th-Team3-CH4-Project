@@ -12,7 +12,6 @@
 #include "SOItem/SOPickupItem.h"
 #include "SOLogChannels.h"
 #include "SOMaterial/SOMaterial.h"
-#include "TimerManager.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -340,11 +339,6 @@ bool ASOGameMode::TryClearMatch(APawn* Activator, int32 MatchId)
 	{
 		StopPawn(It->Get() ? It->Get()->GetPawn() : nullptr);
 	}
-
-	GetWorldTimerManager().SetTimer(ClearCinematicTimer, FTimerDelegate::CreateWeakLambda(this, [this, MatchId]()
-	{
-		EndCinematic(MatchId);
-	}), FMath::Max(ClearCinematicTime, KINDA_SMALL_NUMBER), false);
 	return true;
 }
 
@@ -376,7 +370,6 @@ bool ASOGameMode::RetryMatch(int32 MatchId)
 	const int32 NewMatchId = MatchId + 1;
 	UE_LOG(LogSOMatch, Log, TEXT("Reset for match %d"), NewMatchId);
 
-	GetWorldTimerManager().ClearTimer(ClearCinematicTimer);
 	ResourceSpawner->ClearResources();
 	ResetLevel();
 	DestroyResources();

@@ -94,10 +94,6 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (RowType = "/Script/CH4.SOLevelBalanceRow"))
 	FDataTableRowHandle Balance;
 
-	// 탈출 연출 길이. 지나면 결과 화면으로
-	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (ClampMin = "0"))
-	float ClearCinematicTime = 3.f;
-
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Resource")
 	TObjectPtr<USOResourceSpawnerComponent> ResourceSpawner;
 
@@ -115,5 +111,4 @@ private:
 	void StopPawn(APawn* Pawn) const;
 	// 플레이어가 떨어뜨리거나 설치한 것까지
 	void DestroyResources();
-	FTimerHandle ClearCinematicTimer;
 };
