@@ -257,6 +257,14 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Material|Variant")
 	TArray<TObjectPtr<UStaticMesh>> MeshVariants;
 
+	// 물리 질량(kg). 0이면 메시 부피로 자동 계산 (긴 판자 약 16kg, 짧은 판자 약 9kg).
+	// 캐릭터는 밟고 선 물체를 자기 무게(100kg)로 누르는데(CMC StandingDownwardForce), 판자가 가벼우면
+	// 그 힘에 시소처럼 튀어 날아간다. 운반·바람·미끄러짐은 질량과 무관하게 계산하므로 이 값은 캐릭터와의 상호작용에만 영향
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Physics", meta = (ClampMin = "0"))
+	float PhysicsMassKg = 120.0f;
+
+	void ApplyPhysicsMass();
+
 	// 고른 후보 번호 (INDEX_NONE = 아직 안 고름). 위치 복제를 끈 액터라 메시도 번호로 복제한다
 	UPROPERTY(ReplicatedUsing = OnRep_MeshVariant)
 	int8 MeshVariant = INDEX_NONE;

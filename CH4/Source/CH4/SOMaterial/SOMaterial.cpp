@@ -146,6 +146,7 @@ void ASOMaterial::BeginPlay()
 		MeshVariant = static_cast<int8>(FMath::RandRange(0, FMath::Min(MeshVariants.Num(), 127) - 1));
 	}
 	ApplyMeshVariant();
+	ApplyPhysicsMass();
 
 	if (HasAuthority())
 	{
@@ -1589,6 +1590,15 @@ void ASOMaterial::ApplyMeshVariant()
 	if (Mesh && MeshComponent->GetStaticMesh() != Mesh)
 	{
 		MeshComponent->SetStaticMesh(Mesh);
+	}
+}
+
+void ASOMaterial::ApplyPhysicsMass()
+{
+	// 물리는 서버에서만 돈다. 메시를 바꾼 뒤에 넣어야 새 바디에 적용된다
+	if (HasAuthority() && PhysicsMassKg > 0.0f)
+	{
+		MeshComponent->SetMassOverrideInKg(NAME_None, PhysicsMassKg, true);
 	}
 }
 
