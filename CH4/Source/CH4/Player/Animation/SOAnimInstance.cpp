@@ -12,11 +12,11 @@ void USOAnimInstance::NativeInitializeAnimation()
 	Super::NativeInitializeAnimation();
 
 	OwnerCharacter = Cast<ASOPlayerCharacter>(GetOwningActor());
-	Speed = 500.0f;
+	Speed =0.0f;
 	if (IsValid(OwnerCharacter))
 	{
 		OwnerCharacterMovementComp = OwnerCharacter->GetCharacterMovement();
-		OwnerCharacter->SetAnimSpeed(Speed);
+		OwnerCharacter->SetAnimSpeed(500.0f);
 	}
 
 	
@@ -38,9 +38,9 @@ void USOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 	Direction = CalculateDirection(OwnerCharacter->GetVelocity(), OwnerCharacter->GetActorRotation());
 
-	Speed = OwnerCharacter->GetCurrentAnimSpeed();
+	//Speed = OwnerCharacter->GetCurrentAnimSpeed();
 
-	bIsLedgeGrab = OwnerCharacter->GetParkourComponent()->GetbIsGrabbed();
+	//bIsLedgeGrab = OwnerCharacter->GetParkourComponent()->GetbIsGrabbed();
 	bIsPipeGrab = OwnerCharacter->GetHoldingPipeComponent()->GetbHasPipe();
 
 }
