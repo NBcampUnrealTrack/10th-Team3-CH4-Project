@@ -442,7 +442,9 @@ void USOMainMenuWidget::HandleHostClicked()
 	{
 		bShowRooms = false;
 		//TODO: 나중에 맵 자체를 에디터에서 설정할 수 있게 바꿔야함
-		Sessions->HostSessionOnMap(FName(TEXT("/Game/Stick_On/Maps/L_StickOnCity")), true);
+		// 자동 시작(AutoStartMatch)은 끈다. 인원이 모이면 USOCinematicSubsystem 이 인트로를 틀고,
+		// 인트로가 끝난 뒤 StartMatch 를 부른다 (켜 두면 게임 모드가 먼저 시작해서 인트로가 바로 끊김)
+		Sessions->HostSessionOnMap(FName(TEXT("/Game/Stick_On/Maps/L_StickOnCity")), false);
 		Refresh();
 	}
 }
