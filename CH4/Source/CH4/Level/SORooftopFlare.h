@@ -7,7 +7,7 @@
 class USphereComponent;
 class UStaticMeshComponent;
 
-// 옥상 조명탄. 한 번 누르면 바로 클리어
+// 옥상 조명탄. 범위에 들어오면 바로 클리어
 UCLASS()
 class CH4_API ASORooftopFlare : public AActor
 {
@@ -24,6 +24,8 @@ public:
 	bool IsInRange(const APawn* Pawn) const;
 
 protected:
+	virtual void NotifyActorBeginOverlap(AActor* OtherActor) override;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Level")
 	TObjectPtr<UStaticMeshComponent> Mesh;
 
