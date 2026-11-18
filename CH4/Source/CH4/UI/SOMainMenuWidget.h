@@ -7,7 +7,7 @@
 //
 // [연결된 곳]
 //   - ASOMainMenuPlayerController  : 메뉴 레벨에서 이 위젯을 띄운다
-//   - UNetworkTestSessionSubsystem : HostSession / FindSessions / JoinSession / LeaveSession / QuitGame,
+//   - UNetworkTestSessionSubsystem : HostSessionOnMap(L_StickOnCity) / FindSessions / JoinSession / LeaveSession / QuitGame,
 //                                    상태 문구(Status)·진행 중(bBusy)·OnChanged
 //
 // [레이아웃]
