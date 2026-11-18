@@ -131,9 +131,12 @@ void USOParkourComponent::GrabTrace()
 			{
 				OwnerActor->bUseControllerRotationYaw = false;
 			}
-
+			
 			bIsGrabbed = true;
-
+			if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+			{
+				AnimInst->SetIsLedgeGrab(bIsGrabbed);
+			}
 			StopGrabTrace();
 			if(!OwnerActor->HasAuthority())
 			{
@@ -181,6 +184,11 @@ void USOParkourComponent::DetachLedge()
 			OwnerActor->bUseControllerRotationYaw = true;
 		}
 
+		if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+		{
+			AnimInst->SetIsLedgeGrab(bIsGrabbed);
+		}
+
 		if (!OwnerActor->HasAuthority())
 		{
 			Server_StopGrab();
@@ -196,10 +204,18 @@ void USOParkourComponent::OnRep_InGrabbed()
 	{
 		OwnerActor->GetCharacterMovement()->StopMovementImmediately();
 		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_None);
+		if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+		{
+			AnimInst->SetIsLedgeGrab(bIsGrabbed);
+		}
 	}
 	else
 	{
 		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+		{
+			AnimInst->SetIsLedgeGrab(bIsGrabbed);
+		}
 	}
 }
 
@@ -208,6 +224,16 @@ void USOParkourComponent::Server_StopGrab_Implementation()
 	OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 
 	bIsGrabbed = false;
+
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsLedgeGrab(bIsGrabbed);
+	}
+
+	if (!OwnerActor->bUseControllerRotationYaw)
+	{
+		OwnerActor->bUseControllerRotationYaw = true;
+	}
 }
 
 void USOParkourComponent::Server_Grab_Implementation(FVector GrabLocation, FRotator GrabRotation)
@@ -218,4 +244,14 @@ void USOParkourComponent::Server_Grab_Implementation(FVector GrabLocation, FRota
 	OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_None);
 
 	bIsGrabbed = true;
+
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsLedgeGrab(bIsGrabbed);
+	}
+
+	if (OwnerActor->bUseControllerRotationYaw)
+	{
+		OwnerActor->bUseControllerRotationYaw = false;
+	}
 }
