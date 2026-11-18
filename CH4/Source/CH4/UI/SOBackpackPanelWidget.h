@@ -37,6 +37,8 @@ class CH4_API USOBackpackPanelWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	USOBackpackPanelWidget(const FObjectInitializer& ObjectInitializer);
+
 	// 보여 줄 인벤토리. nullptr이면 칸을 모두 비운다
 	UFUNCTION(BlueprintCallable, Category = "SO|Backpack")
 	void SetInventory(USOInventoryComponent* InInventory, const FText& InTitle, const FText& InOwnerName);
@@ -87,7 +89,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "SO|Backpack", meta = (ClampMin = "1"))
 	int32 Columns = 2;
 
-	// DT_Item에 아이콘이 없을 때 대신 보여 줄 아이콘 (비어 있으면 엔진 기본 텍스처)
+	// DT_Item에 아이콘이 없을 때 대신 보여 줄 아이콘 (기본값 T_Icon_ItemUnknown)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|Backpack")
 	TObjectPtr<UTexture2D> FallbackItemIcon;
 

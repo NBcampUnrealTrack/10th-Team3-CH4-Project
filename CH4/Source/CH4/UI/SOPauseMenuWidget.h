@@ -8,6 +8,7 @@
 //   - ASOPlayerController          : 메뉴를 열고(NotifyOpened) 닫는다(ClosePauseMenu)
 //   - UNetworkTestSessionSubsystem : 세션 나가기(LeaveSession), 게임 종료(QuitGame)
 //   - WBP_PauseMenu                : 레이아웃. Btn_Resume / Btn_Leave / Btn_Quit / Txt_Role 이름이면 자동 연결
+//                                    WBP가 비어 있으면 C++가 기본 레이아웃(종이 패널 + 버튼 3개)을 만든다
 //
 // [네트워크]
 //   리슨 서버 호스트가 나가면 세션이 끝나 모든 클라이언트가 함께 끊긴다 (IsHost로 구분).
@@ -78,7 +79,40 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidgetOptional), Category = "SO|PauseMenu")
 	TObjectPtr<UTextBlock> Txt_Role;
 
+	// ── 기본 레이아웃 (WBP에 위젯이 하나도 없을 때 C++가 만든다) ──
+	// 종이 패널 + 버튼 3개 (계속하기 / 나가기 / 게임 종료). 호스트·클라이언트 모두 같은 문구
+	UPROPERTY(EditDefaultsOnly, Category = "SO|PauseMenu|Layout")
+	FText TitleText = NSLOCTEXT("SOPauseMenu", "Title", "일시정지");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|PauseMenu|Layout")
+	FText ResumeText = NSLOCTEXT("SOPauseMenu", "Resume", "계속하기");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|PauseMenu|Layout")
+	FText LeaveText = NSLOCTEXT("SOPauseMenu", "Leave", "나가기");
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|PauseMenu|Layout")
+	FText QuitText = NSLOCTEXT("SOPauseMenu", "Quit", "게임 종료");
+
+	// 열릴 때 페이드·확대 시간(초)과 시작 크기
+	UPROPERTY(EditDefaultsOnly, Category = "SO|PauseMenu|Layout", meta = (ClampMin = "0.0"))
+	float OpenFadeTime = 0.12f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|PauseMenu|Layout", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float OpenStartScale = 0.92f;
+
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+
 private:
+	void BuildDefaultLayout();
+	UButton* MakeMenuButton(class UVerticalBox* Parent, const FText& Label, bool bPrimary, bool bShowEscKey);
+
+	// 열림 연출 대상 (패널). 기본 레이아웃을 만들었을 때만 채워진다
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> PanelRoot;
+
+	// 열림 연출 경과 시간. 음수면 연출 없음
+	float OpenElapsed = -1.f;
+
 	UFUNCTION()
 	void HandleResumeClicked();
 

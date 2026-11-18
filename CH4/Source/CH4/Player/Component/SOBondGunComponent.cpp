@@ -9,6 +9,7 @@
 #include "Materials/MaterialInterface.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -738,15 +739,33 @@ void USOBondGunComponent::EvaluateJoins(const FVector* SprayPoint)
 	// 1) 중심 근처에 있는, 접합을 더 받을 수 있는 판자 중 가장 가까운 것.
 	//    판자끼리 고정: 근처에 아직 고정 안 된 판자가 있으면 그 판자를 붙일 대상으로 먼저 고르고,
 	//    이미 고정된 판자는 받침(벽 쪽)으로 쓴다
+	//    맵의 판자 전부에 GetClosestPointOnCollision(비쌈)을 부르지 않도록, 반경 안에 걸친 판자만 겹침 검사로 먼저 추린다.
+	//    (판자 충돌은 상태와 상관없이 항상 Query가 켜져 있다 → ASOMaterial::ApplyCollision)
+	TArray<ASOMaterial*, TInlineAllocator<8>> NearbyPlanks;
+	{
+		TArray<FOverlapResult> Overlaps;
+		FCollisionQueryParams OverlapParams(SCENE_QUERY_STAT(BondJoinCandidates), false, GetOwner());
+		World->OverlapMultiByObjectType(Overlaps, Center, FQuat::Identity,
+			FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),
+			FCollisionShape::MakeSphere(JoinBondRadius + 1.f), OverlapParams);
+		for (const FOverlapResult& Overlap : Overlaps)
+		{
+			ASOMaterial* Candidate = Cast<ASOMaterial>(Overlap.GetActor());
+			if (Candidate && Overlap.GetComponent() == Candidate->GetMeshComponent())
+			{
+				NearbyPlanks.AddUnique(Candidate);
+			}
+		}
+	}
+
 	ASOMaterial* Material = nullptr;
 	FVector PlankPoint = FVector::ZeroVector;
 	for (int32 Pass = 0; Pass < 2 && !Material; ++Pass)
 	{
 		const bool bUnfixedOnly = Pass == 0;
 		double BestPlankDistance = RadiusSquared;
-		for (TActorIterator<ASOMaterial> It(World); It; ++It)
+		for (ASOMaterial* Candidate : NearbyPlanks)
 		{
-			ASOMaterial* Candidate = *It;
 			UStaticMeshComponent* Mesh = Candidate->GetMeshComponent();
 			if (!Candidate->CanAcceptJoint() || !Mesh || (bUnfixedOnly && Candidate->IsFixedAnchor()))
 			{

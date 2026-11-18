@@ -69,7 +69,12 @@ public:
 	// InvSlot이 없거나 비어 있으면 빈 칸으로 표시. 아이콘이 없으면 FallbackIcon 사용
 	void ApplySlotContent(const struct FInventorySlot* InvSlot, const struct FSOItemData* ItemData, class UTexture2D* FallbackIcon);
 
+	// 아이템 이름(TXT_Name)을 보일지. 배낭 패널만 켜고, 손 슬롯 바는 아이콘만 보인다
+	void SetShowItemName(bool bShow) { bShowItemName = bShow; }
+
 protected:
+	bool bShowItemName = false;
+
 	virtual void NativeConstruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
