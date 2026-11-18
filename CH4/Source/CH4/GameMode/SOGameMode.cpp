@@ -178,6 +178,18 @@ ASOGameMode::ASOGameMode()
 	ResourceSpawner = CreateDefaultSubobject<USOResourceSpawnerComponent>(TEXT("ResourceSpawner"));
 }
 
+bool ASOGameMode::ReadyToStartMatch_Implementation()
+{
+	// 메인 메뉴에서 만든 방만 필요 인원이 입장하면 시작한다.
+	// 클라이언트 준비 확인을 쓰는 맵은 기존 ConfirmClientReady 경로를 따른다.
+	if (UGameplayStatics::HasOption(OptionsString, TEXT("AutoStartMatch")))
+	{
+		return !bRequireClientReadiness && GetMatchState() == MatchState::WaitingToStart
+			&& GetBalance() && GetNumPlayers() >= GetRequiredPlayers();
+	}
+	return Super::ReadyToStartMatch_Implementation();
+}
+
 void ASOGameMode::StartMatch()
 {
 	if (bRequireClientReadiness && (GetMatchState() != MatchState::WaitingToStart || !AreClientsReady()))

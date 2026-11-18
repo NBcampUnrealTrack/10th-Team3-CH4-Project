@@ -14,7 +14,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPlayerMatchSignature, APlayerState
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FStartingItemSignature, APlayerState*, PlayerState, int32, BondCount, int32, MatchId);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FResourceSpawnSignature, const TArray<AActor*>&, Resources, int32, MatchId);
 
-// 시작은 연결 확인 후 외부에서 StartMatch 호출
+// 기본 시작은 외부 StartMatch 호출. AutoStartMatch URL 옵션은 필요 인원 입장 후 자동 시작.
 UCLASS()
 class CH4_API ASOGameMode : public AGameMode
 {
@@ -78,6 +78,7 @@ public:
 	FMatchSignature OnMatchReset;
 
 protected:
+	virtual bool ReadyToStartMatch_Implementation() override;
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
 	UPROPERTY(EditDefaultsOnly, Category = "Match|Network")
 	bool bRequireClientReadiness = false;

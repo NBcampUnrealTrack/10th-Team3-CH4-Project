@@ -9,7 +9,7 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNetworkTestSessionsChanged);
 
-// Test menu only. The existing AdvancedFriends GameInstance Blueprint stays intact.
+// Shared by the main menu and network test menus.
 UCLASS()
 class CH4_API UNetworkTestSessionSubsystem : public UGameInstanceSubsystem
 {
@@ -21,6 +21,11 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Network Test|Sessions")
 	void HostSession(bool bGameplayTest = false, bool bShowcase = false);
+
+	// Creates the Steam session first, then opens the requested map as a listen server.
+	// bAutoStartMatch lets SOGameMode start once the configured player count has joined.
+	UFUNCTION(BlueprintCallable, Category = "Network Test|Sessions")
+	void HostSessionOnMap(FName MapName, bool bAutoStartMatch = false);
 
 	UFUNCTION(BlueprintCallable, Category = "Network Test|Sessions")
 	void FindSessions();
@@ -50,8 +55,8 @@ public:
 	FString Status = TEXT("Steam에 로그인한 뒤 방을 만들거나 검색하세요.");
 
 private:
-	bool bHostGameplayTest = false;
-	bool bHostShowcase = false;
+	FName PendingHostMap;
+	bool bPendingAutoStartMatch = false;
 	void BeginLeave(bool bQuit);
 	void FinishLeave();
 	bool HandleWindowClose();

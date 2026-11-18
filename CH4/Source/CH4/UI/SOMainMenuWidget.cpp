@@ -459,7 +459,8 @@ void USOMainMenuWidget::HandleHostClicked()
 	if (Sessions && !Sessions->bBusy)
 	{
 		bShowRooms = false;
-		Sessions->HostSession();
+		//TODO: 나중에 맵 자체를 에디터에서 설정할 수 있게 바꿔야함
+		Sessions->HostSessionOnMap(FName(TEXT("/Game/Stick_On/Maps/L_StickOnCity")), true);
 		Refresh();
 	}
 }
