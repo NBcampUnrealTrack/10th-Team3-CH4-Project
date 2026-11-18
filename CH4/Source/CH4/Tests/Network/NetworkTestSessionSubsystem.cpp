@@ -20,8 +20,7 @@ namespace
 {
 	const FName ProjectKey(TEXT("STICK_ON_TEST"));
 	const FString ProjectValue(TEXT("StickOn_NetworkTest_v1"));
-	// 방 만들기 -> 본 게임 맵, 방 나가기·실패 -> 메인 메뉴
-	const FName GameMap(TEXT("/Game/Stick_On/Maps/L_StickOnCity"));
+	const FName TestMap(TEXT("/Game/Stick_On/TestMaps/Player_Test/L_TestPlayer"));
 	const FName MenuMap(TEXT("/Game/Stick_On/Maps/L_MainMenu"));
 }
 
@@ -108,13 +107,25 @@ bool UNetworkTestSessionSubsystem::PrepareOperation()
 
 void UNetworkTestSessionSubsystem::HostSession(bool bGameplayTest, bool bShowcase)
 {
+	const FName Destination = bShowcase ? FName(TEXT("/Game/Stick_On/TestMaps/Network/L_CoopShowcase"))
+		: bGameplayTest ? FName(TEXT("/Game/Project/Tests/Network/L_NetworkGameplay")) : TestMap;
+	HostSessionOnMap(Destination);
+}
+
+void UNetworkTestSessionSubsystem::HostSessionOnMap(FName MapName, bool bAutoStartMatch)
+{
 	if (!PrepareOperation())
 	{
 		return;
 	}
+	if (MapName.IsNone())
+	{
+		SetStatus(TEXT("게임 맵이 지정되지 않았습니다."));
+		return;
+	}
 	Results.Reset();
-	bHostGameplayTest = bGameplayTest;
-	bHostShowcase = bShowcase;
+	PendingHostMap = MapName;
+	bPendingAutoStartMatch = bAutoStartMatch;
 	FOnlineSessionSettings Settings;
 	Settings.NumPublicConnections = 2;
 	Settings.bIsLANMatch = false;
@@ -159,10 +170,9 @@ void UNetworkTestSessionSubsystem::OnStarted(FName SessionName, bool bSuccess)
 		RecoverFromFailure(TEXT("온라인 세션 시작 실패"));
 		return;
 	}
-	SetStatus(TEXT("방 생성 완료. 테스트 맵으로 이동 중..."), true);
-	const FName Destination = bHostShowcase ? FName(TEXT("/Game/Stick_On/TestMaps/Network/L_CoopShowcase"))
-		: bHostGameplayTest ? FName(TEXT("/Game/Project/Tests/Network/L_NetworkGameplay")) : GameMap;
-	UGameplayStatics::OpenLevel(this, Destination, true, TEXT("listen"));
+	SetStatus(TEXT("방 생성 완료. 게임 맵으로 이동 중..."), true);
+	const FString Options = bPendingAutoStartMatch ? TEXT("listen?AutoStartMatch") : TEXT("listen");
+	UGameplayStatics::OpenLevel(this, PendingHostMap, true, Options);
 }
 
 void UNetworkTestSessionSubsystem::FindSessions()

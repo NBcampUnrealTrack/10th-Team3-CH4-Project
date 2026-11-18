@@ -107,6 +107,9 @@ void ASOPlayerController::EnsureLocalUI()
 			HUDWidget->BindPawn(GetPawn());
 		}
 	}
+
+	// 메뉴에서 맵을 이동해도 뷰포트의 UIOnly 입력 모드는 남을 수 있다.
+	ApplyGameInputMode();
 }
 
 void ASOPlayerController::AddUIMappingContext()

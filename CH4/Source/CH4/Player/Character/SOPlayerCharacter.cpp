@@ -19,6 +19,7 @@
 #include "Player/Component/SOBondGunComponent.h"
 #include "Player/Component/SONailGunComponent.h"
 #include "Player/Component/SOCharacterMovementComponent.h"
+#include "Player/Animation/SOAnimInstance.h"
 #include "UI/SOHUDWidget.h"
 
 // 혼자 PIE 두 창으로 테스트할 때: 1이면 좌클릭이 받치기 토글 (누르면 받치고, 다시 누르면 다시 든다)
@@ -94,6 +95,14 @@ void ASOPlayerCharacter::BeginPlay()
 	if (MaterialInteractionComp)
 	{
 		MaterialInteractionComp->OnSupportChanged.AddUniqueDynamic(this, &ASOPlayerCharacter::HandleSupportChanged);
+	}
+	if(IsLocallyControlled())
+	{
+		if (GetMesh())
+		{
+			GetMesh()->HideBoneByName(FName("head_x"), EPhysBodyOp::PBO_None);
+			GetMesh()->bCastHiddenShadow = true;
+		}
 	}
 }
 
@@ -474,8 +483,8 @@ void ASOPlayerCharacter::HandleRunInput(const FInputActionValue & InValue)
 				SetSprint(true);
 				SetState(ECurrentPlayerState::Run);
 				CurrentAnimSpeed = AnimSpeed;
+				
 				Server_GetAnimSpeed(AnimSpeed);
-
 				PS->StartDrain(20.0f);
 			}
 		}
@@ -570,7 +579,7 @@ void ASOPlayerCharacter::HandleActionInput(const FInputActionValue & InValue)
 	// 빈손: 등반 (파이프 잡기)
 	if (InValue.Get<bool>())
 	{
-		if(HoldingPipeComp->TryGrab()&& !ParkourComp->GetbIsGrabbed())
+		if(!ParkourComp->GetbIsGrabbed()&&HoldingPipeComp->TryGrab())
 		{
 			ASOPlayerState* SOPS = GetPlayerState<ASOPlayerState>();
 			if (SOPS->GetbCanRun())
@@ -974,6 +983,10 @@ void ASOPlayerCharacter::ApplySprint(bool Temp)
 void ASOPlayerCharacter::Server_GetAnimSpeed_Implementation(float Temp)
 {
 	CurrentAnimSpeed = Temp;
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetSpeed(CurrentAnimSpeed);
+	}
 }
 
 void ASOPlayerCharacter::Server_SetSprint_Implementation(bool Temp)
