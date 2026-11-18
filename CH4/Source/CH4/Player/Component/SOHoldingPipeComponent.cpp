@@ -5,6 +5,7 @@
 
 #include "Player/Character/SOPlayerCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Player/Animation/SOAnimInstance.h"
 #include "Net/UnrealNetwork.h"
 
 USOHoldingPipeComponent::USOHoldingPipeComponent()
@@ -64,9 +65,7 @@ bool USOHoldingPipeComponent::TryGrab()
 				TargetLoc = HitReult.ImpactPoint;
 				TargetLoc.Z = Loc.Z;
 				
-				TargetRot = (-OutDir).Rotation();
-				TargetRot.Pitch = 0.f;
-				TargetRot.Roll = 0.f;
+				TargetRot = (-HitReult.ImpactNormal).Rotation();
 
 				OwnerActor->SetActorLocationAndRotation(TargetLoc, TargetRot, false);
 			}
@@ -95,6 +94,14 @@ void USOHoldingPipeComponent::GrabPipe()
 	MoveComp->SetMovementMode(MOVE_Flying);
 	MoveComp->MaxFlySpeed = 25.0f;
 	MoveComp->BrakingDecelerationFlying = 2048.0f;
+	if (OwnerActor->bUseControllerRotationYaw)
+	{
+		OwnerActor->bUseControllerRotationYaw = false;
+	}
+	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	//{
+	//	AnimInst->SetIsPipeGrab(bHasPipe);
+	//}
 }
 
 bool USOHoldingPipeComponent::IsPipeInFront()
@@ -128,7 +135,10 @@ void USOHoldingPipeComponent::ExitPipe()
 	}
 	OwnerActor->LaunchCharacter(OwnerActor->GetActorForwardVector() * 200.0f + FVector(0.0f, 0.0f, 300.f), true, true);
 	CurrentPipe = nullptr;
-
+	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	//{
+	//	AnimInst->SetIsPipeGrab(bHasPipe);
+	//}
 	if (!OwnerActor->HasAuthority())
 	{
 		Server_ExitPipe();
@@ -156,6 +166,15 @@ void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 	MoveComp->SetMovementMode(MOVE_Falling);
 
 	OwnerActor->LaunchCharacter(OwnerActor->GetActorForwardVector() * 200.0f + FVector(0.0f, 0.0f, 300.f), true, true);
+
+	if (!OwnerActor->bUseControllerRotationYaw)
+	{
+		OwnerActor->bUseControllerRotationYaw = true;
+	}
+	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	//{
+	//	AnimInst->SetIsPipeGrab(bHasPipe);
+	//}
 }
 
 void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, FRotator TargetRot, AActor* GrabbedPipe)
@@ -165,7 +184,7 @@ void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, 
 	bHasPipe = true;
 
 	CurrentPipe = GrabbedPipe;
-
+	
 	GrabPipe();
 }
 
