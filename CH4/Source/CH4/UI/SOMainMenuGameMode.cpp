@@ -13,7 +13,7 @@
 
 ASOMainMenuPlayerController::ASOMainMenuPlayerController()
 {
-	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bCanEverTick = false;
 	bShowMouseCursor = true;
 	bAutoManageActiveCameraTarget = false; // 메뉴 카메라를 직접 정한다
 	MenuWidgetClass = USOMainMenuWidget::StaticClass();
@@ -36,28 +36,35 @@ void ASOMainMenuPlayerController::BeginPlay()
 		}
 	}
 
-	// 배경을 도는 카메라
-	Center = OrbitCenter;
-	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	// 고정 카메라. 레벨에 "MenuCamera" 태그 카메라가 있으면 그 시점을 그대로 쓴다
+	for (TActorIterator<ACameraActor> It(GetWorld()); It; ++It)
 	{
-		if (It->ActorHasTag(TEXT("MenuOrbit")))
+		if (It->ActorHasTag(TEXT("MenuCamera")))
 		{
-			Center = It->GetActorLocation();
+			MenuCamera = *It;
 			break;
 		}
 	}
-
-	FActorSpawnParameters Params;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	MenuCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Params);
+	if (!MenuCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		const FRotator Look = (CameraLookAt - CameraLocation).Rotation();
+		MenuCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform(Look, CameraLocation), Params);
+		if (MenuCamera)
+		{
+			if (UCameraComponent* Camera = MenuCamera->GetCameraComponent())
+			{
+				Camera->SetFieldOfView(CameraFOV);
+			}
+		}
+	}
 	if (MenuCamera)
 	{
 		if (UCameraComponent* Camera = MenuCamera->GetCameraComponent())
 		{
-			Camera->SetFieldOfView(CameraFOV);
-			Camera->bConstrainAspectRatio = false;
+			Camera->bConstrainAspectRatio = false; // 어떤 화면비에서도 검은 띠 없이
 		}
-		UpdateCamera();
 		SetViewTarget(MenuCamera);
 	}
 
@@ -70,26 +77,6 @@ void ASOMainMenuPlayerController::BeginPlay()
 		Input.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		SetInputMode(Input);
 	}
-}
-
-void ASOMainMenuPlayerController::Tick(float DeltaSeconds)
-{
-	Super::Tick(DeltaSeconds);
-
-	if (MenuCamera)
-	{
-		OrbitAngle = FMath::Fmod(OrbitAngle + OrbitDegreesPerSecond * DeltaSeconds, 360.f);
-		UpdateCamera();
-	}
-}
-
-void ASOMainMenuPlayerController::UpdateCamera()
-{
-	const float Radians = FMath::DegreesToRadians(OrbitAngle);
-	const FVector Location = Center + FVector(FMath::Cos(Radians) * OrbitRadius, FMath::Sin(Radians) * OrbitRadius, OrbitHeight);
-	FRotator Look = (Center - Location).Rotation();
-	Look.Yaw += LookYawOffset;
-	MenuCamera->SetActorLocationAndRotation(Location, Look);
 }
 
 ASOMainMenuGameMode::ASOMainMenuGameMode()

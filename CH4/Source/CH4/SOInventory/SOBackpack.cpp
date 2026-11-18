@@ -49,6 +49,7 @@ void ASOBackpack::Equip(AActor* Wearer)
 	bIsEquipped = true;
 	
 	AttachToActor(Wearer, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+	SetActorRelativeTransform(EquipOffset);
 	
 	ApplyEquippedState(bIsEquipped);
 }

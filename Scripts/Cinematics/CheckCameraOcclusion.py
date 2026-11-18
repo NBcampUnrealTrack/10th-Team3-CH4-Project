@@ -9,7 +9,7 @@ import json
 import os
 import unreal
 
-MAP = '/Game/Stick_On/Maps/L_ClimbGraybox'
+MAP = '/Game/Stick_On/Maps/L_StickOnCity'
 IGNORE = ('SkySphere', 'Seabed')
 NEAR_TARGET = 80.0
 

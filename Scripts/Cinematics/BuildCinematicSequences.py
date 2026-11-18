@@ -1,4 +1,4 @@
-"""인트로/탈출 시네마틱 Level Sequence 뼈대 생성 (L_ClimbGraybox 좌표 기준).
+"""인트로/탈출 시네마틱 Level Sequence 생성 (L_StickOnCity 좌표 기준).
 
 실행 (에디터를 닫은 상태):
   & 'C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe' "$PWD/CH4/CH4.uproject" `
@@ -7,7 +7,9 @@
 
 - 맵은 수정하지 않는다. 모든 배우/카메라/소품은 시퀀스의 Spawnable 이다.
 - 이미 있는 시퀀스는 건드리지 않는다. 다시 만들려면 $env:CINE_REBUILD='1' (손으로 고친 내용은 사라진다).
-- 쓰나미 벽, 조명탄 불꽃, 공사장 바닥은 회색 기본 도형 임시물이다.
+- 인트로: 물 빠진 도시. 출발 건물 앞 큰길에서 일하던 인부들이 서쪽 해안(물이 빠져 드러난 바닥) 너머의 쓰나미를 보고 건물로 뛰어 들어가고,
+  옥상(11m) 계단실 문을 열고 나와 PlayerStart 자리에 선다 (계단실은 시퀀스 안에서만 있는 소품). 길거리 장면 동안은 맵의 바다(Ocean, WaterZone)를 숨긴다.
+- 탈출: 목표 T2 옥상(98.3m)에서 조명탄을 들고, 헬기가 바다(+X) 쪽에서 온다.
 """
 import math
 import os
@@ -17,9 +19,15 @@ import unreal
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import flare_trail as FT  # noqa: E402
 
-# 지금 좌표·옥상 조명탄(RooftopFlare)은 그레이박스 기준. 그레이박스에서는 시네마틱을 쓰지 않고,
-# 팀원이 만든 실제 맵으로 옮길 때 이 경로와 좌표(카메라·인부·헬기 위치)를 다시 맞춘다
-MAP_PATH = '/Game/Stick_On/Maps/L_ClimbGraybox'
+MAP_PATH = '/Game/Stick_On/Maps/L_StickOnCity'
+
+# L_StickOnCity 기준 좌표 (cm). 바다는 서쪽 해안(안벽 x -75m) 너머와 동쪽 고층 지대 너머, 기본 수면 Z=600
+STREET_Z = 0.0                     # 도시 바닥 (CityBase). 물이 빠진 인트로 길거리 장면
+START_ROOF_Z = 1100.0              # Z1 출발 옥상 바닥 (옥상 x -750..450, y 800..2000)
+START_A, START_B = (-250, 1400), (0, 1400)  # PlayerStart_0 / _1
+GOAL_FLARE = (9760, 2000)          # RooftopFlare (T2 옥상 x 9000..11000, y 1000..3000)
+GOAL_ROOF_Z = 9830.0
+SEA_Z = 600.0
 
 SEQ_DIR = '/Game/Stick_On/Cinematics/Sequences'
 ANIM = '/Game/Stick_On/Cinematics/Animations/'
@@ -39,6 +47,8 @@ FLARE_BASE = (5.71, -1.39, -5.66)
 FLARE_SCALE = 4.0
 FLARE_GRIP = 0.25  # 바닥 끝에서 25% 지점을 손에 쥔다
 SMOKE_MESH = '/Game/Stick_On/Cinematics/FX/SM_SOFlareSmokePuffs'
+SHOVEL_MESH = '/Game/Stick_On/Cinematics/Props/SM_SOShovel'  # Scripts/Props/BuildProps.py (손잡이 끝 원점, 자루 -Z)
+SHOVEL_TOP_GRIP = 8.0  # 위 손(오른손)이 쥐는 곳: 손잡이 끝에서 자루를 따라 8cm
 TRAIL_SMOKE_MAT = '/Game/Stick_On/Cinematics/FX/M_SOFlareTrailSmoke'  # BuildFlareFX.py
 ROOFTOP_FLARE_LABEL = 'RooftopFlare'  # 맵에 놓인 조명탄. 인부가 집어 든 것으로 보이도록 시퀀스 동안 숨긴다
 CUBE = '/Engine/BasicShapes/Cube'
@@ -47,7 +57,7 @@ CON = '/Game/Construction_VOL1/Meshes/'
 
 # 플레이어 BP 의 메시가 -90 yaw 로 붙어 있으므로 같은 보정을 준다
 MESH_YAW = -90.0
-HELI_YAW = 180.0  # Fab 헬기 기수가 로컬 -X 라서 +X 로 날 때 180
+HELI_YAW = 0.0  # Fab 헬기 기수가 로컬 -X. 바다(+X)에서 도시(-X) 쪽으로 날 때 0
 
 eal = unreal.EditorAssetLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
@@ -237,8 +247,7 @@ def fade(seq, seconds, keys):
 _CHAINS = {}
 
 
-def bone_cs(mesh, anim, bone, t):
-    """애니메이션 t 초에서 bone 의 컴포넌트 공간 트랜스폼"""
+def bone_chain(mesh, bone):
     key = (mesh.get_path_name(), bone)
     if key not in _CHAINS:
         mod = unreal.SkeletonModifier()
@@ -249,10 +258,40 @@ def bone_cs(mesh, anim, bone, t):
             chain.append(str(b))
             b = mod.get_parent_name(b)
         _CHAINS[key] = chain
-    chain = _CHAINS[key]
+    return _CHAINS[key]
+
+
+def bone_cs(mesh, anim, bone, t):
+    """애니메이션 t 초에서 bone 의 컴포넌트 공간 트랜스폼"""
     xf = unreal.Transform()
-    for name in reversed(chain):
+    for name in reversed(bone_chain(mesh, bone)):
         xf = unreal.AnimationLibrary.get_bone_pose_for_time(anim, name, t, False).multiply(xf)
+    return xf
+
+
+def blended_cs(mesh, weighted, bone):
+    """여러 클립을 가중치로 섞은 포즈(시퀀서처럼 뼈마다 로컬 공간에서 섞고 합을 1로)에서 bone 의 컴포넌트 공간 트랜스폼.
+    weighted: [(anim, 애니 시간, 가중치)]"""
+    total = sum(w for _, _, w in weighted) or 1.0
+    xf = unreal.Transform()
+    for name in reversed(bone_chain(mesh, bone)):
+        loc, q0, acc = [0.0, 0.0, 0.0], None, [0.0, 0.0, 0.0, 0.0]
+        for an, t, w in weighted:
+            lx = unreal.AnimationLibrary.get_bone_pose_for_time(an, name, t, False)
+            w /= total
+            v = lx.translation
+            loc = [loc[0] + v.x * w, loc[1] + v.y * w, loc[2] + v.z * w]
+            q = lx.rotation
+            qv = [q.x, q.y, q.z, q.w]
+            if q0 is None:
+                q0 = qv
+            elif sum(a * b for a, b in zip(q0, qv)) < 0:
+                qv = [-c for c in qv]
+            acc = [acc[i] + qv[i] * w for i in range(4)]
+        n = sum(c * c for c in acc) ** 0.5 or 1.0
+        local = unreal.Transform(location=unreal.Vector(*loc),
+                                 rotation=unreal.Quat(acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n).rotator())
+        xf = local.multiply(xf)
     return xf
 
 
@@ -269,17 +308,26 @@ def rot_between(a, b):
     return unreal.Quat(ax.x * math.sin(h), ax.y * math.sin(h), ax.z * math.sin(h), math.cos(h))
 
 
+# hand_l 뼈 공간에서 주먹 속(쥔 막대가 지나가는 곳). 손가락은 뼈의 -Y 로 뻗고(첫 마디 약 -11cm),
+# 손바닥 쪽은 -Z(엄지 쪽), 검지 쪽이 +X. 뼈 원점은 손목이라 그대로 붙이면 조명탄이 주먹 옆에 떠 보인다
+PALM_GRIP = (0.9, -10.0, -3.0)
+
+
 def flare_grip(worker_mesh, raise_anim):
-    """조명탄을 들어 올린 순간 손(hand_l)에서 조명탄이 똑바로 위를 향하도록 하는 소켓 기준 위치·회전"""
+    """주먹 속(PALM_GRIP)을 조명탄 손잡이(바닥에서 FLARE_GRIP 지점)가 지나가도록 하는 소켓(hand_l) 기준 위치·회전.
+    막대는 주먹을 가로지르는 방향(손 X 축)으로 쥐고, 들어 올린 순간 위를 향하는 쪽(검지·엄지 쪽)으로 둥근 끝이 나온다"""
     L = unreal.AnimationLibrary.get_sequence_length(raise_anim)
     best = max((bone_cs(worker_mesh, raise_anim, 'hand_l', L * i / 40) for i in range(41)), key=lambda x: x.translation.z)
     up_in_hand = best.rotation.unrotate_vector(unreal.Vector(0, 0, 1))
+    across = (1.0, 0.0, 0.0) if up_in_hand.x >= 0 else (-1.0, 0.0, 0.0)
+    # 주먹 방향과 위쪽을 섞어 조금 세운다 (완전히 가로로 누우면 불꽃이 옆으로 나와 어색하다)
+    tilt = [across[i] * 0.75 + (up_in_hand.x, up_in_hand.y, up_in_hand.z)[i] * 0.25 for i in range(3)]
     axis = [FLARE_CAP[i] - FLARE_BASE[i] for i in range(3)]
-    q = rot_between(axis, (up_in_hand.x, up_in_hand.y, up_in_hand.z))
+    q = rot_between(axis, tilt)
     grip = unreal.Vector(*[(FLARE_BASE[i] + (FLARE_CAP[i] - FLARE_BASE[i]) * FLARE_GRIP) * FLARE_SCALE for i in range(3)])
-    loc = q.rotate_vector(grip) * -1.0
+    loc = unreal.Vector(*PALM_GRIP) - q.rotate_vector(grip)
     r = q.rotator()
-    say('flare grip: hand peak z=%.0f loc=%s rot=%s' % (best.translation.z, loc, r))
+    say('flare grip: hand peak z=%.0f up_in_hand=%s loc=%s rot=%s' % (best.translation.z, up_in_hand, loc, r))
     return (loc.x, loc.y, loc.z), r
 
 
@@ -300,6 +348,61 @@ def clip_weights(clips, blend, t):
             w *= smooth((e - t) / blend)
         res.append((c[0], (t - s) * opt.get('rate', 1.0), w))
     return res
+
+
+_ANIM_CACHE = {}
+
+
+def pose_at(clips, layers, t):
+    """anims(clips, layers) 배치에서 t 초의 [(anim, 애니 시간(반복 반영), 가중치)]"""
+    res = []
+    items = clip_weights(clips, 0.35, t) + [(a, t - s, w) for a, s, e, w in layers if s <= t <= e]
+    for asset, at, w in items:
+        if asset not in _ANIM_CACHE:
+            an = load(asset)
+            _ANIM_CACHE[asset] = (an, unreal.AnimationLibrary.get_sequence_length(an))
+        an, L = _ANIM_CACHE[asset]
+        res.append((an, at % L if at > L else at, w))
+    return res
+
+
+def unwind(prev, v):
+    while v - prev > 180:
+        v -= 360
+    while v - prev < -180:
+        v += 360
+    return v
+
+
+def shovel_keys(worker, clips, layers, t0, t1, fps=30):
+    """두 손 모두 자루에 닿게 하는, 오른손(hand_r) 기준 삽 트랜스폼 키.
+    위 손(오른손) 주먹 속을 손잡이 끝에서 SHOVEL_TOP_GRIP 지점에, 자루는 왼손 주먹 속을 향하게 한다.
+    날의 면은 인부 앞쪽(컴포넌트 +Y)을 향한다"""
+    palm_r = unreal.Vector(-PALM_GRIP[0], PALM_GRIP[1], PALM_GRIP[2])  # 오른손은 왼손을 X 로 뒤집은 뼈 배치
+    palm_l = unreal.Vector(*PALM_GRIP)
+    keys, prev, gaps = [], None, []
+    n = int(round((t1 - t0) * fps))
+    for i in range(n + 1):
+        t = t0 + (t1 - t0) * i / n
+        pose = pose_at(clips, layers, t)
+        hr = blended_cs(worker, pose, 'hand_r')
+        hl = blended_cs(worker, pose, 'hand_l')
+        pr, pl = hr.transform_location(palm_r), hl.transform_location(palm_l)
+        gaps.append((pl - pr).length())
+        down = (pl - pr).normal()
+        fwd = unreal.Vector(0, 1, 0)
+        face = (fwd - down * fwd.dot(down)).normal()
+        rot = unreal.MathLibrary.make_rot_from_zy(down * -1.0, face)
+        loc = pr - rot.quaternion().rotate_vector(unreal.Vector(0, 0, -SHOVEL_TOP_GRIP))
+        rel = unreal.Transform(location=loc, rotation=rot).multiply(hr.inverse())
+        r, v = rel.rotation.rotator(), rel.translation
+        ypr = [r.yaw, r.pitch, r.roll]
+        if prev:
+            ypr = [unwind(prev[k], ypr[k]) for k in range(3)]
+        prev = ypr
+        keys.append((t, (v.x, v.y, v.z), ypr[0], ypr[1], LINEAR, ypr[2]))
+    say('shovel keys: %d (%.1f~%.1fs) hand gap %.0f~%.0fcm' % (len(keys), t0, t1, min(gaps), max(gaps)))
+    return keys
 
 
 def flare_trail(worker, clips, actor_loc, actor_yaw, grip_loc, grip_rot, seconds):
@@ -369,6 +472,25 @@ def hide_level_actor(seq, label, seconds):
         say('hide failed (%s)' % e)
 
 
+def level_visibility(seq, label, seconds, keys):
+    """맵에 놓인 액터의 보임/숨김을 시간에 따라 바꾼다. keys: [(sec, bool)]"""
+    world = unreal.EditorLevelLibrary.get_editor_world()
+    actor = next((a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor)
+                  if a.get_actor_label() == label), None)
+    if not actor:
+        say('visibility: %s not found in map' % label)
+        return
+    b = SX.add_possessable(seq, actor)
+    tr = b.add_track(unreal.MovieSceneVisibilityTrack)
+    sec = tr.add_section()
+    sec.set_range(0, f(seconds).value)
+    ch = sec.get_all_channels()[0]
+    ch.set_default(keys[0][1])
+    for t, v in keys:
+        ch.add_key(f(t), v)
+    say('visibility: %s %s' % (label, keys))
+
+
 def attach(binding, parent, seq, socket, seconds):
     try:
         tr = binding.add_track(unreal.MovieScene3DAttachTrack)
@@ -387,108 +509,192 @@ WAVE_MESH = '/Game/Stick_On/Cinematics/Wave/SM_SOTsunamiWave'  # BuildTsunamiWav
 NATIVE_RUN = '/Game/StylizedArmyPackA/Soldiers_Animations/run'
 
 
+LPLAB = '/Game/LPLab/Mesh/'
+ROOF_CEILING = '/Game/Stick_On/Meshes/Parts/Unfinished/SM_Ind_Unf_Ceiling_01'
+
+
 def build_intro():
-    T = 22.0
+    """물이 빠진 도시. 출발 건물(벽돌 상가) 남쪽 큰길에서 건물 벽을 보고 일하던 두 인부가, 서쪽 해안(물이 빠져 드러난 바닥)
+    너머에서 솟은 쓰나미를 보고 건물 서쪽 출입문으로 달려간다 -> 파도가 큰길을 덮친다 -> 옥상 계단실 문을 열고 나와
+    자리에 선다(물이 찬 도시) -> 인부 뒤에서 목표 T2 타워(98m)를 올려다보고, 그 위로 구조 헬기가 지나간다"""
+    T = 24.5
     seq = new_sequence('LS_Intro', T)
     if not seq:
         return
     worker = load(WORKER_MESH)
-    FLOOR = 50.0  # Dock_Start 윗면 높이
-    RUN0, TURN, RUN1 = 12.5, 0.5, 17.5
-    RUN_SPEED = 200.0  # cm/s. 달리기 애니메이션 보폭에 맞춘 이동 속도
-    A1, B1 = (-1400, -250, FLOOR), (-1400, 250, FLOOR)  # PlayerStart_0/1 위치
-    dist = RUN_SPEED * (RUN1 - RUN0 - TURN)
-    A0 = (A1[0] - dist, -100, FLOOR)
-    B0 = (A1[0] - dist + 100, 150, FLOOR)
-    DX = A0[0] - (-3450)  # 처음 배치 기준(-3450)에서 공사장 전체를 옮긴 양
+    G = STREET_Z
+    START = 3.5  # 항공 컷은 뺐다 (물 빠진 해안이 통째로 드러나고 맵 밖이 보여서). 재생은 일하는 컷부터
+    SX.set_playback_start(seq, int(START * FPS))
+    SX.set_view_range_start(seq, START - 0.5)
+    ROOF = START_ROOF_Z
+    RUN0, TURN = 10.6, 0.5
+    DOOR_CUT = 16.0  # 두 인부가 출입문 앞에 닿는 순간 컷 (멈춰 서 있는 프레임 없이)
+    FLOOD = 17.5     # 이 시각(옥상 컷)부터 바다(물)가 보인다. 그 전에는 물이 빠진 도시
 
-    def sx(x):
-        return x + DX
+    # 맵의 바다는 처음부터 6m 차 있으므로, 길거리 장면 동안만 바다를 숨겨 물 빠진 도시(드러난 해안 바닥)로 보이게 한다
+    for label in ('Ocean', 'WaterZone'):
+        level_visibility(seq, label, T, [(0, False), (FLOOD, True)])
 
-    # 공사장 바닥(임시, 부두 서쪽 끝 X=-1800 에 이어짐) + 소품
-    west = sx(-4000)
-    g = static_actor(seq, 'TEMP_SiteGround', load(CUBE), T)
-    transform(g, T, [(0, ((west - 1800) / 2, 0, 0), 0)], scale=((-1800 - west) / 100.0, 16, 1))
+    # 큰길(건물 남쪽 y -700..700, 서쪽 해안까지 막힘 없음)에서 북쪽(+Y, 건물 남쪽 벽)을 보고 일한다
+    # -> 오른쪽(-X)이 서쪽 해안. B 는 A 의 왼쪽(동쪽)에 있어 A 가 오른쪽을 볼 때 가리지 않는다
+    A0, B0 = (-600, 480, G), (-250, 450, G)
+    # 서쪽 모퉁이를 돌아 건물 서쪽 면(x -773)의 상가 출입문(y 1387..1990) 앞까지. 둘이 같은 순간(DOOR_CUT)에 닿는다
+    A_PATH = [(RUN0 + TURN, A0, 180), (12.7, (-980, 620, G), 180), (13.0, (-990, 700, G), 90),
+              (15.6, (-950, 1440, G), 90), (DOOR_CUT, (-865, 1450, G), 0)]
+    # B 는 A 보다 1.3m 서쪽 줄로 달려 북쪽 카메라에서 둘이 겹치지 않는다
+    B_PATH = [(RUN0 + TURN + 0.2, B0, 180), (13.0, (-1120, 650, G), 180), (13.3, (-1130, 740, G), 90),
+              (15.5, (-1100, 1700, G), 90), (DOOR_CUT, (-900, 1720, G), 0)]
+
+    # 옥상 계단실 (LPLab 3x3m 벽 키트, 시퀀스 안에서만 있는 소품): 옥상 북서쪽 x -620..-320, y 1550..1850.
+    # 문은 동쪽(+X) 벽(문 구멍 y 1625..1775). 벽 메시는 로컬 X 로 300 폭, 로컬 -Y 로 25 두께 -> yaw 로 두께를 안쪽으로
+    HX0, HX1, HY0, HY1 = -620, -320, 1550, 1850
+    HCX, HCY = (HX0 + HX1) / 2, (HY0 + HY1) / 2
     for label, mesh, pos, yaw in [
-        ('Prop_Bricks', 'SM_BrickPaletteStack_01a', (sx(-3650), -350, FLOOR), 0),
-        ('Prop_Bags', 'SM_ConcreteBag_01a', (sx(-3250), -300, FLOOR), 20),
-        ('Prop_Fence', 'SM_construction_fence_01a', (sx(-3900), 450, FLOOR), 0),
-        ('Prop_CableReel', 'SM_CableReel', (sx(-3050), 450, FLOOR), 0),
-        ('Prop_Barrel', 'SM_Barrel_01', (sx(-3750), -600, FLOOR), 0),
-        ('Prop_Pylons', 'SM_ConstructionPylons_01a', (sx(-2900), 650, FLOOR), 0),
+        ('Stair_DoorWall', 'SM_Wall_Door_3x3_01', (HX1, HCY, ROOF), 270),
+        ('Stair_WallW', 'SM_Wall_3x3', (HX0, HCY, ROOF), 90),
+        ('Stair_WallN', 'SM_Wall_3x3', (HCX, HY1, ROOF), 0),
+        ('Stair_WallS', 'SM_Wall_3x3', (HCX, HY0, ROOF), 180),
+        ('Stair_WallW_In', 'SM_Wall_3x3', (HX0 + 26, HCY, ROOF), 270),  # 벽이 한쪽 면만 그려져 문 안쪽에서 보이도록 안쪽 면
+    ]:
+        p = static_actor(seq, label, load(LPLAB + mesh), T)
+        transform(p, T, [(0, pos, yaw)])
+    roof_lid = static_actor(seq, 'Stair_Roof', load(ROOF_CEILING), T)
+    transform(roof_lid, T, [(0, (HX0 - 10, HY0 - 10, ROOF + 318), 0)], scale=(0.8, 0.8, 1.0))
+    # 문짝: 경첩이 로컬 원점, 로컬 +X 로 153 폭. yaw 270 이면 닫힘(-Y 로 뻗음), 바깥(+X)으로 열린다
+    door = static_actor(seq, 'Stair_Door', load(LPLAB + 'SM_Door_02'), T)
+    transform(door, T, [(0, (HX1 + 5, HCY + 76, ROOF), 270, 0, CONST), (FLOOD + 0.15, (HX1 + 5, HCY + 76, ROOF), 270, 0, AUTO),
+                        (FLOOD + 0.6, (HX1 + 5, HCY + 76, ROOF), 355, 0, AUTO)])
+    # 옥상: 계단실 안 문 양옆 벽 뒤(밖에서 안 보이는 곳)에서 기다리다가 문이 열리면 차례로 나와 자리로.
+    # 마지막 자리는 에어컨 줄(x -41..41)·계단실·서로와 겹치지 않게 (PlayerStart 근처)
+    A_ROOF = [(FLOOD, (HX1 - 100, HY1 - 40, ROOF), 270), (FLOOD + 0.35, (HX1 - 100, HY1 - 40, ROOF), 270),
+              (FLOOD + 0.75, (HX1 - 60, HCY + 10, ROOF), 290), (FLOOD + 1.1, (HX1 + 90, HCY - 10, ROOF), 0),
+              (FLOOD + 2.0, (-280, 1440, ROOF), 260)]
+    B_ROOF = [(FLOOD, (HX1 - 100, HY0 + 40, ROOF), 90), (FLOOD + 0.9, (HX1 - 100, HY0 + 40, ROOF), 90),
+              (FLOOD + 1.25, (HX1 - 60, HCY - 30, ROOF), 70), (FLOOD + 1.6, (HX1 + 90, HCY - 30, ROOF), 0),
+              (FLOOD + 2.6, (-120, 1220, ROOF), 290)]
+
+    for label, mesh, pos, yaw in [
+        ('Prop_Bricks', 'SM_BrickPaletteStack_01a', (-150, 640, G), 0),
+        ('Prop_Bags', 'SM_ConcreteBag_01a', (-520, 300, G), 20),
+        ('Prop_CableReel', 'SM_CableReel', (150, 560, G), 0),
+        ('Prop_Pylons', 'SM_ConstructionPylons_01a', (300, 680, G), 0),
+        ('Prop_Fence', 'SM_construction_fence_01a', (350, 300, G), 90),
     ]:
         p = static_actor(seq, label, load(CON + mesh), T)
         transform(p, T, [(0, pos, yaw)])
 
-    # 쓰나미: 앞으로 말리는 물마루 메시. 앞 입술이 원점+480. 마지막 컷 카메라(X≈-2100) 뒤에서 멈춘다
+    # 쓰나미: 서쪽 바다에서 +X 로, 물이 빠져 드러난 해안 바닥(방파제·안벽 x -75m 너머)을 건너 온다. 앞에 가리는 건물이 없다.
+    # 높이 약 55~65m. FLOOD 직전 건물 서쪽 면을 덮치고, FLOOD 부터는 숨기고 물이 찬 바다를 보인다
     w = static_actor(seq, 'Tsunami_Wave', load(WAVE_MESH), T)
-    wave = [(0, -21000, 0.7), (9, -16000, 0.8), (12, -12000, 0.9), (16, -8000, 1.0), (19, -5600, 1.1), (22, -4600, 1.15)]
-    transform(w, T, [(t, (x, 0, -150), 0) for t, x, _ in wave])
+    wave = [(0, -36000, 0.75), (9, -26000, 0.9), (11, -22000, 0.95), (14, -14000, 1.0), (DOOR_CUT, -8000, 1.05), (FLOOD, -2600, 1.1)]
+    transform(w, T, [(t, (x, 600, G - 150), 0) for t, x, _ in wave])
     wsec = w.find_tracks_by_exact_type(unreal.MovieScene3DTransformTrack)[0].get_sections()[0]
-    for i in (6, 7, 8):  # 다가올수록 커진다
+    for i, k in ((6, 3.5), (7, 5.5), (8, 5.0)):  # 다가올수록 커진다 (가로·폭(양 끝이 화면에 안 보이게 넓게)·높이)
         ch = wsec.get_all_channels()[i]
         for t, _, sc in wave:
-            ch.add_key(f(t), sc * (1.0 if i < 8 else 1.2))
+            ch.add_key(f(t), sc * k)
+    vt = w.add_track(unreal.MovieSceneVisibilityTrack)
+    vs = vt.add_section()
+    vs.set_range(0, f(T).value)
+    vch = vs.get_all_channels()[0]
+    vch.set_default(True)
+    vch.add_key(f(0), True)
+    vch.add_key(f(FLOOD), False)
 
-    # 인부 A: 삽질(약하게) -> 놀람 -> 돌아서 도망 -> 땀 닦기
+    def keys_for(start, street, roof, pre=()):
+        last_yaw = pre[-1][2] if pre else 90
+        ks = [(0, start, 90, 0, CONST)] + list(pre) + [(RUN0, start, last_yaw, 0, LINEAR)]
+        ks += [(t, p, y, 0, LINEAR) for t, p, y in street]
+        ks += [(FLOOD - 0.02, street[-1][1], 0, 0, CONST)]       # 출입문 앞 (화면 밖)
+        ks += [(roof[0][0], roof[0][1], roof[0][2], 0, CONST)]  # 옥상 계단실 안 벽 뒤 (밖에서 안 보임)
+        ks += [(t, p, y, 0, LINEAR) for t, p, y in roof[1:]]
+        ks += [(roof[-1][0] + 0.7, roof[-1][1], 360, 0, CONST)]  # 목표 T2 타워 쪽(동쪽)으로 돌아선다
+        return actor_keys(ks)
+
     a = skel_actor(seq, 'Worker_A', worker, T)
-    a_step = (A0[0] + RUN_SPEED * TURN * 0.5, A0[1], FLOOR)
-    transform(a, T, actor_keys([(0, A0, 90, 0, CONST), (RUN0, A0, 90, 0, LINEAR),
-                                (RUN0 + TURN, a_step, 0, 0, LINEAR), (RUN1, A1, 0, 0, CONST)]))
-    anims(seq, a, [(ANIM + 'A_Digging', 0, 7), (ANIM + 'A_StartledReaction', 7, 10.6), (IDLE, 10.6, RUN0),
-                   (ANIM + 'A_PanicRun', RUN0, RUN1), (ANIM + 'A_CatchBreath', RUN1, T)],
-          layers=[(IDLE, 0, 7.2, 0.8)])  # Idle 을 섞어 허리 숙임을 약하게
+    transform(a, T, keys_for(A0, A_PATH, A_ROOF))
+    a_clips = [(ANIM + 'A_Digging', 0, 7), (ANIM + 'A_StartledReaction', 7, RUN0 - 0.2), (IDLE, RUN0 - 0.2, RUN0),
+               (ANIM + 'A_PanicRun', RUN0, DOOR_CUT), (IDLE, DOOR_CUT, A_ROOF[1][0]),
+               (ANIM + 'A_PanicRun', A_ROOF[1][0], A_ROOF[-1][0]), (ANIM + 'A_CatchBreath', A_ROOF[-1][0], T)]
+    a_layers = [(IDLE, 0, 7.2, 0.8)]  # Idle 을 섞어 허리 숙임을 약하게
+    anims(seq, a, a_clips, layers=a_layers)
 
-    # 인부 B: 땀 닦기 -> 놀람 -> 바다 쪽으로 돌아 가리키기 -> 돌아서 도망 -> 대기
+    # 삽: 일하는 컷(~7초) 동안 두 손에 쥐고, 놀라는 컷부터는 A 발치 옆(동쪽) 바닥에 떨어져 누워 있다 (컷 전환 순간에 바뀜)
+    shovel_mesh = load(SHOVEL_MESH)
+    if shovel_mesh:
+        sh = static_actor(seq, 'Shovel', shovel_mesh, T)
+        DIG_END = 7.0
+        if attach(sh, a, seq, 'hand_r', DIG_END):
+            ks = shovel_keys(worker, a_clips, a_layers, START - 0.3, DIG_END - 1.0 / FPS)
+            lie = unreal.MathLibrary.make_rot_from_zy(unreal.Vector(0.2, 1, 0), unreal.Vector(0, 0, 1))
+            ks.append((DIG_END, (A0[0] + 70, A0[1] + 30, G + 2.5), lie.yaw, lie.pitch, CONST, lie.roll))
+            transform(sh, T, ks)
+    else:
+        say('SM_SOShovel 없음 - Scripts/Props/BuildProps.py 를 먼저 실행')
+
+    # B: 놀란 뒤 서쪽(해안)으로 돌아 가리킨다
     b = skel_actor(seq, 'Worker_B', worker, T)
-    b_step = (B0[0] + RUN_SPEED * TURN * 0.5, B0[1], FLOOR)
-    transform(b, T, actor_keys([(0, B0, 90, 0, CONST), (8.8, B0, 90, 0, LINEAR), (9.3, B0, 180, 0, CONST),
-                                (RUN0, B0, 180, 0, LINEAR), (RUN0 + TURN, b_step, 360, 0, LINEAR),
-                                (RUN1, B1, 360, 0, CONST)]))
-    anims(seq, b, [(ANIM + 'A_CatchBreath', 0, 7), (ANIM + 'A_StartledReaction', 7, 9),
-                   (ANIM + 'A_PointingForward', 9, RUN0), (NATIVE_RUN, RUN0, RUN1), (IDLE, RUN1, T)])  # A 와 다른 달리기
+    transform(b, T, keys_for(B0, B_PATH, B_ROOF, pre=[(8.4, B0, 90, 0, LINEAR), (8.9, B0, 180, 0, CONST)]))
+    anims(seq, b, [(ANIM + 'A_CatchBreath', 0, 7), (ANIM + 'A_StartledReaction', 7, 8.6),
+                   (ANIM + 'A_PointingForward', 8.6, RUN0), (NATIVE_RUN, RUN0, DOOR_CUT), (IDLE, DOOR_CUT, B_ROOF[1][0]),
+                   (NATIVE_RUN, B_ROOF[1][0], B_ROOF[-1][0]), (IDLE, B_ROOF[-1][0], T)])  # A 와 다른 달리기
 
-    def lerp(p, q, t):
-        return tuple(p[i] + (q[i] - p[i]) * t for i in range(3))
+    def at(path, start, t):
+        """경로 위 t 초 위치"""
+        pts = [(RUN0, start)] + [(k[0], k[1]) for k in path]
+        if t <= pts[0][0]:
+            return start
+        for (t0, p0), (t1, p1) in zip(pts, pts[1:]):
+            if t <= t1:
+                u = (t - t0) / max(t1 - t0, 1e-3)
+                return tuple(p0[i] + (p1[i] - p0[i]) * u for i in range(3))
+        return pts[-1][1]
 
     def mid(t):
-        u = min(max((t - RUN0) / (RUN1 - RUN0), 0), 1)
-        pa, pb = lerp(A0, A1, u), lerp(B0, B1, u)
-        return ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, FLOOR + 110)
+        pa, pb = at(A_PATH, A0, t), at(B_PATH, B0, t)
+        return ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, G + 110)
 
-    site = (sx(-3000), 0, 100)
-    c1 = camera(seq, 'Cam01_Aerial', T, [(0, (sx(-9000), -3500, 4000), site), (4, (sx(-5600), -1800, 1500), site)])
-    c2 = camera(seq, 'Cam02_Working', T, [(4, (sx(-3420), 620, 175), (sx(-3400), 0, 120)),
-                                          (7, (sx(-3420), 540, 170), (sx(-3400), 0, 120))])
-    # A 정면 앞-왼쪽 2.5m 미디엄 클로즈업 (B 를 가로지르지 않는 각도)
-    c3 = camera(seq, 'Cam03_FaceA', T, [(7, (A0[0] - 240, A0[1] + 230, 165), (A0[0], A0[1], 140)),
-                                        (9, (A0[0] - 215, A0[1] + 205, 162), (A0[0], A0[1], 140))])
-    c4 = camera(seq, 'Cam04_SeeWave', T, [(9, (sx(-3150), 330, 210), (-12000, 0, 500)),
-                                          (12, (sx(-3170), 340, 215), (-11000, 0, 500))])
-    c5 = camera(seq, 'Cam05_Tracking', T, [(t, (mid(t)[0] + 150, 700, 170), mid(t)) for t in (12, 13.5, 15, 16)])
-    # 건물 앞(부두)에서 바다 쪽을 본다: 인부들이 카메라 쪽으로 달려오고 뒤로 파도
-    c6 = camera(seq, 'Cam06_Arrive', T, [(16, (-1120, -720, 300), (-2300, 0, 260)),
-                                         (19, (-1120, -660, 280), (-2000, 0, 300))])
-    # 인부 등 뒤에서 건물을 올려다보며 틸트 업. 카메라 머리 위에서 구조 헬기가 나타나
-    # 화면 위 -> 아래(옥상 쪽)로 지나간다. 시네 카메라 기본 화각이 세로 ~22도라 20.6초에 미리 올려다본다
-    c7 = camera(seq, 'Cam07_LookUp', T, [(19, (-2100, 60, 120), (-1300, 0, 600)),
-                                         (20.6, (-2180, 60, 230), (-1050, 0, 3300)),
-                                         (22, (-2200, 60, 260), (-1000, 0, 3400))])
+    # 컷2: 서쪽에서 본 옆모습. 건물 벽을 보고 일하는 두 인부
+    c2 = camera(seq, 'Cam02_Working', T, [(START, (-1550, 260, 190), (-420, 480, 110)),
+                                          (7, (-1500, 280, 180), (-420, 480, 110))])
+    # 컷3: A 앞-오른쪽(북서쪽, 벽 앞) 미디엄 클로즈업. 놀라며 오른쪽(서쪽 해안)으로 고개를 돌린다
+    c3 = camera(seq, 'Cam03_FaceA', T, [(7, (A0[0] - 300, A0[1] + 110, 150), (A0[0], A0[1], 118)),
+                                        (9, (A0[0] - 280, A0[1] + 100, 148), (A0[0], A0[1], 118))])
+    # 컷4: 인부들 뒤(동쪽) 바닥 가까이에서 서쪽을 올려다본다. 앞에 B, 멀리 드러난 해안 바닥 위로 솟은 물벽
+    c4 = camera(seq, 'Cam04_SeeWave', T, [(9, (320, 180, 60), (-24000, 500, 4200)),
+                                          (11, (340, 190, 70), (-20000, 500, 4600))])
+    # 컷5: 뒤(동쪽)에서 서쪽으로 달려가는 두 인부를 따라간다. 그 앞으로 다가오는 물벽
+    c5 = camera(seq, 'Cam05_RunAway', T, [(t, (mid(t)[0] + 650, 250, 180), (mid(t)[0] - 400, mid(t)[1], 260))
+                                          for t in (11, 12, 13)] + [(14, (-400, 300, 200), (-1000, 900, 200))])
+    # 컷6: 건물 서쪽 길 북서쪽에서 모퉁이를 돌아 출입문 앞까지 뛰어오는 두 인부 (문 앞에 닿는 순간 컷).
+    #       약 10m 북서쪽에서. 문 앞 두 자리(y 1450 / 1720)가 화면 좌우로 갈라져 겹치지 않는다
+    c6 = camera(seq, 'Cam06_ToDoor', T, [(14, (-1950, 2050, 240), (-1050, 950, 120)),
+                                         (DOOR_CUT, (-1930, 2040, 230), (-930, 1580, 120))])
+    # 컷7: 건물 동쪽 큰길 낮은 곳에서 서쪽을 본다. 물벽이 큰길로 밀려든다 (오른쪽은 출발 건물 남쪽 벽)
+    c7 = camera(seq, 'Cam07_WaveHits', T, [(DOOR_CUT, (900, 300, 140), (-6000, 500, 2000)),
+                                           (FLOOD, (950, 290, 150), (-2600, 500, 2600))])
+    # 컷8: 옥상. 계단실 문이 열리고 두 인부가 차례로 뛰어나와 자리에서 타워 쪽으로 돌아선다 (동쪽 난간 위 허공에서)
+    c8 = camera(seq, 'Cam08_Roof', T, [(FLOOD, (480, 1290, ROOF + 215), (HX1, HCY - 40, ROOF + 130)),
+                                       (21.0, (720, 1240, ROOF + 260), (-200, 1330, ROOF + 110))])
+    # 컷9: 인부 등 뒤에서 목표 T2 타워(98m)를 올려다보며 틸트 업. 바다 쪽에서 구조 헬기가 타워 위로 날아온다
+    c9 = camera(seq, 'Cam09_LookUp', T, [(21.0, (-900, 1380, ROOF + 120), (0, 1330, ROOF + 500)),
+                                         (22.9, (-980, 1380, ROOF + 230), (9000, GOAL_FLARE[1], GOAL_ROOF_Z - 500)),
+                                         (T, (-1000, 1380, ROOF + 260), (GOAL_FLARE[0], GOAL_FLARE[1], GOAL_ROOF_Z + 900))])
 
     heli_mesh = load(HELI_MESH)
     ext = heli_mesh.get_bounds().box_extent
     hs = 1400.0 / max(ext.x * 2, ext.y * 2, 1.0)
     heli = skel_actor(seq, 'Rescue_Heli', heli_mesh, T)
-    # 헬기 메시 앞(기수)은 로컬 -X -> yaw 180 이면 +X(바다 -> 건물)로 기수 진행. pitch + 는 기수 숙임
-    # 바다 쪽에서 일정 속도(650cm/s)로 건물 쪽으로 날아와 20.5초쯤 Cam07 화면 위로 들어온다
-    HELI_Z = 5000
-    transform(heli, T, [(0, (-14725, 0, HELI_Z), HELI_YAW, 5, LINEAR),
-                        (T, (-425, 0, HELI_Z), HELI_YAW, 5, LINEAR)], scale=(hs, hs, hs))
+    # 동쪽 바다에서 일정 속도로 -X 로 날아와 마지막 컷 끝에 T2 타워 위에 다다른다
+    HELI_Z = GOAL_ROOF_Z + 2600
+    transform(heli, T, [(0, (GOAL_FLARE[0] + 18000, GOAL_FLARE[1], HELI_Z), HELI_YAW, 5, LINEAR),
+                        (T, (GOAL_FLARE[0] + 600, GOAL_FLARE[1], HELI_Z), HELI_YAW, 5, LINEAR)], scale=(hs, hs, hs))
     anims(seq, heli, [(HELI_ANIM, 0, T)])
-    cut_track(seq, [(c1, 0, 4), (c2, 4, 7), (c3, 7, 9), (c4, 9, 12), (c5, 12, 16), (c6, 16, 19), (c7, 19, T)])
-    fade(seq, T, [(0, 1), (1, 0), (21, 0), (22, 1)])
+    cut_track(seq, [(c2, START, 7), (c3, 7, 9), (c4, 9, 11), (c5, 11, 14), (c6, 14, DOOR_CUT),
+                    (c7, DOOR_CUT, FLOOD), (c8, FLOOD, 21.0), (c9, 21.0, T)])
+    fade(seq, T, [(START, 1), (START + 0.8, 0), (23.5, 0), (T, 1)])
     eal.save_loaded_asset(seq)
-    say('built LS_Intro (%.0fs), run %.0fcm, site shifted %.0fcm' % (T, dist, DX))
+    say('built LS_Intro (%.1fs) wave from west coast' % T)
 
 
 # ---------------------------------------------------------------- 탈출
@@ -498,16 +704,28 @@ def build_escape():
     if not seq:
         return
     worker = load(WORKER_MESH)
-    ROOF = 3000.0
-    A, B = (150, -120, ROOF), (150, 150, ROOF)  # 옥상 조명탄(300,0) 앞, 바다(-X)를 봄
+    # 연출은 그레이박스 옥상(조명탄 (300,0), 바닥 Z 3000, 바다 -X)에서 다듬은 그대로 쓰고,
+    # T2 옥상으로 180도 돌려 옮긴다 (T2 옥상이 그레이박스 옥상을 돌려 놓은 것과 같은 크기·배치)
+    ROOF = GOAL_ROOF_Z
+    DZ = GOAL_ROOF_Z - 3000.0
+
+    def M(p):
+        """그레이박스 탈출 좌표 (x, y, z) -> T2 옥상 좌표 (조명탄 기준 180도 회전, 높이는 옥상 차이만큼)"""
+        return (GOAL_FLARE[0] + 300 - p[0], GOAL_FLARE[1] - p[1], p[2] + DZ)
+
+    def MR(p):
+        """z 가 이미 새 옥상 기준(ROOF + ...)인 좌표"""
+        return (GOAL_FLARE[0] + 300 - p[0], GOAL_FLARE[1] - p[1], p[2])
+
+    A, B = MR((150, -120, ROOF)), MR((150, 150, ROOF))  # 옥상 조명탄 앞, 바다(+X)를 봄
 
     a = skel_actor(seq, 'Worker_A', worker, T)
-    transform(a, T, actor_keys([(0, A, 180)]))
+    transform(a, T, actor_keys([(0, A, 0)]))
     a_clips = [(ANIM + 'A_RaiseFlare', 0, 6), (ANIM + 'A_HelicopterWave', 6, 11), (ANIM + 'A_Cheering', 11, T)]
     anims(seq, a, a_clips)
 
     b = skel_actor(seq, 'Worker_B', worker, T)
-    transform(b, T, actor_keys([(0, B, 180)]))
+    transform(b, T, actor_keys([(0, B, 0)]))
     # B 는 A 와 같은 동작을 같은 타이밍에 하지 않는다 (인트로 리뷰 "둘이 똑같음"과 같은 문제 예방):
     # 조명탄에 놀람 -> 헬기 오는 바다 쪽을 가리킴 -> A 보다 늦게, 조금 느리게 손 흔들기 -> A 보다 먼저 환호
     anims(seq, b, [(IDLE, 0, 1.2), (ANIM + 'A_StartledReaction', 1.2, 3.4), (ANIM + 'A_PointingForward', 3.4, 6.6),
@@ -521,7 +739,7 @@ def build_escape():
         transform(fl, T, [(0, gl, gr.yaw, gr.pitch, AUTO, gr.roll)], scale=(FLARE_SCALE,) * 3)
         # 4차 리뷰: 손에 붙인 연기는 손을 흔들면 기둥째 따라 움직였다.
         # 연기는 손에서 떼어 월드에 두고, 덩어리마다 '태어난 순간의 조명탄 끝 위치'에서 올라가게 한다
-        anchor = flare_trail(worker, a_clips, A, 180 + MESH_YAW, gl, gr, T)
+        anchor = flare_trail(worker, a_clips, A, 0 + MESH_YAW, gl, gr, T)
         sm, sm_t = spawnable(seq, unreal.StaticMeshActor, 'Flare_Smoke', T)
         sm_c = sm_t.get_editor_property('static_mesh_component')
         sm_c.set_editor_property('mobility', unreal.ComponentMobility.MOVABLE)
@@ -531,7 +749,7 @@ def build_escape():
         transform(sm, T, [(0, anchor, 0)])
         trail_clock(seq, T)
     else:
-        transform(fl, T, [(0, (A[0], A[1] - 40, ROOF + 100), 0)], scale=(FLARE_SCALE,) * 3)
+        transform(fl, T, [(0, (A[0], A[1] + 40, ROOF + 100), 0)], scale=(FLARE_SCALE,) * 3)
     # 맵에 놓인 조명탄은 인부가 집어 든 것이므로 시퀀스 동안 숨긴다
     hide_level_actor(seq, ROOFTOP_FLARE_LABEL, T)
 
@@ -543,7 +761,7 @@ def build_escape():
         if attach(fx, fl, seq, '', T):
             transform(fx, T, [(0, FLARE_CAP, 0)], scale=(1 / FLARE_SCALE,) * 3)
         else:
-            transform(fx, T, [(0, (A[0], A[1] - 40, ROOF + 130), 0)])
+            transform(fx, T, [(0, (A[0], A[1] + 40, ROOF + 130), 0)])
 
     # 쏘아 올리는 신호탄은 사용하지 않는다 (사용자 결정). 손 조명탄의 붉은 연기 기둥이 신호 역할
     # 구조 헬기: 바다 쪽에서 날아와 옥상 위에 정지
@@ -554,31 +772,31 @@ def build_escape():
     say('heli scale %.5f (mesh %.0f x %.0f cm)' % (hs, ext.x * 2, ext.y * 2))
     heli = skel_actor(seq, 'Rescue_Heli', heli_mesh, T)
     # 접근(기수 5도 숙임) -> 도착 직전 기수를 들며 감속(-10도) -> 옥상 위 정지 비행(위아래 살짝 흔들림)
-    transform(heli, T, [(0, (-12000, 0, 5200), HELI_YAW, 5), (7, (-9000, 0, 5000), HELI_YAW, 5),
-                        (9.5, (-1700, 0, 4150), HELI_YAW, 4), (10.5, (-880, 0, 3960), HELI_YAW, -10),
-                        (11.5, (-660, 0, 3890), HELI_YAW, -2), (12.5, (-620, 15, 3915), HELI_YAW, 1),
-                        (13.5, (-600, -10, 3870), HELI_YAW, -1), (14.4, (-590, 10, 3905), HELI_YAW, 0.5),
-                        (T, (-585, 0, 3885), HELI_YAW, 0)], scale=(hs, hs, hs))
+    transform(heli, T, [(0, M((-12000, 0, 5200)), HELI_YAW, 5), (7, M((-9000, 0, 5000)), HELI_YAW, 5),
+                        (9.5, M((-1700, 0, 4150)), HELI_YAW, 4), (10.5, M((-880, 0, 3960)), HELI_YAW, -10),
+                        (11.5, M((-660, 0, 3890)), HELI_YAW, -2), (12.5, M((-620, 15, 3915)), HELI_YAW, 1),
+                        (13.5, M((-600, -10, 3870)), HELI_YAW, -1), (14.4, M((-590, 10, 3905)), HELI_YAW, 0.5),
+                        (T, M((-585, 0, 3885)), HELI_YAW, 0)], scale=(hs, hs, hs))
     anims(seq, heli, [(HELI_ANIM, 0, T)])
 
     # 2차 리뷰: 전체적으로 너무 가까웠음(시네 카메라 35mm 는 화각이 좁다). 4~7m 이상 떨어뜨린다
     # 컷1: A 정면-왼쪽 약 4.7m 미디엄 샷. 조명탄을 드는 상반신과 피어오르는 연기가 함께 보인다
-    c1 = camera(seq, 'Cam01_HandFlare', T, [(0, (A[0] - 430, A[1] - 210, ROOF + 165), (A[0], A[1] - 20, ROOF + 140)),
-                                            (2, (A[0] - 390, A[1] - 190, ROOF + 165), (A[0], A[1] - 20, ROOF + 145))])
+    c1 = camera(seq, 'Cam01_HandFlare', T, [(0, (A[0] + 430, A[1] + 210, ROOF + 165), (A[0], A[1] + 20, ROOF + 140)),
+                                            (2, (A[0] + 390, A[1] + 190, ROOF + 165), (A[0], A[1] + 20, ROOF + 145))])
     # 컷2: 인부들 뒤-옆 약 7m 로우 앵글. 놀라 가리키는 B 와 조명탄을 든 A 를 잡고, 붉은 연기 기둥을 따라 틸트 업
-    c2 = camera(seq, 'Cam02_SmokeUp', T, [(2, (A[0] + 600, A[1] - 420, ROOF + 70), (A[0], 15, ROOF + 170)),
-                                          (5, (A[0] + 640, A[1] - 440, ROOF + 80), (A[0] - 60, A[1], ROOF + 650))])
+    c2 = camera(seq, 'Cam02_SmokeUp', T, [(2, (A[0] - 600, A[1] + 420, ROOF + 70), (A[0], A[1] - 135, ROOF + 170)),
+                                          (5, (A[0] - 640, A[1] + 440, ROOF + 80), (A[0] + 60, A[1], ROOF + 650))])
     # 컷3: 바다 위 헬기 뒤에서 건물 쪽을 본다. 앞에 헬기, 멀리 옥상의 붉은 연기 기둥 (개선안 2: 이전엔 헬기가 화면 밖)
-    c3 = camera(seq, 'Cam03_CityWide', T, [(5, (-14500, -1800, 5500), (0, 0, 3600)), (8, (-13000, -1500, 5400), (0, 0, 3600))])
-    c4 = camera(seq, 'Cam04_HeliArrive', T, [(8, (900, -900, ROOF + 250), (-6000, 0, 4600)),
-                                             (11, (900, -900, ROOF + 250), (-700, 0, 3900))], focus=1900)
+    c3 = camera(seq, 'Cam03_CityWide', T, [(5, M((-14500, -1800, 5500)), M((0, 0, 3600))), (8, M((-13000, -1500, 5400)), M((0, 0, 3600)))])
+    c4 = camera(seq, 'Cam04_HeliArrive', T, [(8, MR((900, -900, ROOF + 250)), M((-6000, 0, 4600))),
+                                             (11, MR((900, -900, ROOF + 250)), M((-700, 0, 3900)))], focus=1900)
     # 컷5: 인부 정면 약 7m. 둘이 손 흔들고 환호하는 전신
-    c5 = camera(seq, 'Cam05_Workers', T, [(11, (-520, -260, ROOF + 190), (150, 15, ROOF + 130)),
-                                          (13, (-480, -240, ROOF + 185), (150, 15, ROOF + 130))])
+    c5 = camera(seq, 'Cam05_Workers', T, [(11, MR((-520, -260, ROOF + 190)), MR((150, 15, ROOF + 130))),
+                                          (13, MR((-480, -240, ROOF + 185)), MR((150, 15, ROOF + 130)))])
     # 컷6: 인부 등 뒤에서 크레인 아웃. 인부·옥상·떠 있는 헬기가 한 화면에 (개선안 6)
     # 4차 리뷰: 헬기와 연기가 화면을 꽉 채웠음 -> 약 2배 멀리서 시작해 더 높이·멀리 빠진다. 거리 변화가 커서 조리개를 조여 전부 선명하게
-    c6 = camera(seq, 'Cam06_CraneOut', T, [(13, (1400, 800, ROOF + 350), (-150, 0, ROOF + 380)),
-                                           (T, (3200, 1800, ROOF + 1800), (-250, 0, ROOF + 450))], focus=2500, aperture=11)
+    c6 = camera(seq, 'Cam06_CraneOut', T, [(13, MR((1400, 800, ROOF + 350)), MR((-150, 0, ROOF + 380))),
+                                           (T, MR((3200, 1800, ROOF + 1800)), MR((-250, 0, ROOF + 450)))], focus=2500, aperture=11)
     cut_track(seq, [(c1, 0, 2), (c2, 2, 5), (c3, 5, 8), (c4, 8, 11), (c5, 11, 13), (c6, 13, T)])
     fade(seq, T, [(0, 0), (14, 0), (T, 1)])
     eal.save_loaded_asset(seq)
