@@ -75,6 +75,10 @@ public:
 	virtual void SetPawn(APawn* InPawn) override;
 	virtual void ReceivedPlayer() override;
 
+	// 서버(USOCinematicSubsystem)가 인원이 모이면 부른다: 이 화면에서 인트로 시네마틱 재생
+	UFUNCTION(Client, Reliable)
+	void ClientPlayIntro();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
