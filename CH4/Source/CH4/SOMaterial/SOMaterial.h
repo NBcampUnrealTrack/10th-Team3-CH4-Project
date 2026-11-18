@@ -253,6 +253,19 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Material")
 	TObjectPtr<UStaticMeshComponent> MeshComponent;
 
+	// 판자 종류(길이) 후보. 서버가 스폰될 때 하나를 골라 MeshComponent에 넣는다. 비어 있으면 MeshComponent 메시 그대로
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Variant")
+	TArray<TObjectPtr<UStaticMesh>> MeshVariants;
+
+	// 고른 후보 번호 (INDEX_NONE = 아직 안 고름). 위치 복제를 끈 액터라 메시도 번호로 복제한다
+	UPROPERTY(ReplicatedUsing = OnRep_MeshVariant)
+	int8 MeshVariant = INDEX_NONE;
+
+	UFUNCTION()
+	void OnRep_MeshVariant();
+
+	void ApplyMeshVariant();
+
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> CarryPreviewMesh;
 
