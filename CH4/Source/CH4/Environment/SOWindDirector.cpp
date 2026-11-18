@@ -82,7 +82,11 @@ void ASOWindDirector::Tick(float DeltaSeconds)
 		}
 	}
 
-	if (HasAuthority())
+	if (!IsGustActive())
+	{
+		ApplyTimer = 0.f;
+	}
+	else if (HasAuthority())
 	{
 		ApplyTimer += DeltaSeconds;
 		if (ApplyTimer >= ApplyInterval)
@@ -204,7 +208,7 @@ FVector ASOWindDirector::GetCharacterWindVelocityAtTime(const APawn* Pawn, float
 	}
 	const float GustFraction = GetGustFraction(Time, MoveDuration, Row->GustInterval, Row->GustDuration);
 	return GetActorForwardVector().GetSafeNormal2D() * Row->WindCharacterSpeed * Scale
-		* FMath::Lerp(1.f, Row->GustMultiplier, GustFraction);
+		* Row->GustMultiplier * GustFraction;
 }
 
 void ASOWindDirector::EndGust()
@@ -221,13 +225,12 @@ void ASOWindDirector::EndGust()
 
 void ASOWindDirector::ApplyWind(float DeltaSeconds, const FSOLevelBalanceRow& BalanceRow)
 {
-	const bool bGust = IsGustActive();
 	const FVector Direction = GetActorForwardVector().GetSafeNormal2D();
-	const float Multiplier = bGust ? BalanceRow.GustMultiplier : 1.f;
+	const float Multiplier = BalanceRow.GustMultiplier;
 
 	FSOPushParams PushParams;
-	PushParams.Source = bGust ? ESOPushSource::Gust : ESOPushSource::Wind;
-	PushParams.EventIndex = bGust ? StartedGust : 0;
+	PushParams.Source = ESOPushSource::Gust;
+	PushParams.EventIndex = StartedGust;
 	PushParams.DeltaSeconds = DeltaSeconds;
 
 	const float WaterZ = WaterRise ? WaterRise->GetWaterZWithWave() : TNumericLimits<float>::Lowest();

@@ -48,7 +48,11 @@ protected:
 
 	// 바다에 반영할 최소 변화량 (cm). 반영할 때마다 물 영역을 다시 계산해서 너무 작으면 안 됨
 	UPROPERTY(EditAnywhere, Category = "Environment", meta = (ClampMin = "0.1"))
-	float FloodUpdateStep = 1.f;
+	float FloodUpdateStep = 3.f;
+
+	// 바다에 반영하는 최소 간격 (초). 파도 때 매 프레임 다시 계산하면 끊김
+	UPROPERTY(EditAnywhere, Category = "Environment", meta = (ClampMin = "0"))
+	float FloodUpdateInterval = 0.1f;
 
 private:
 	float GetRiseHeightAtTime(float Time) const;
@@ -58,4 +62,5 @@ private:
 	void SetFloodHeight(float Height);
 
 	float FloodHeight = 0.f;
+	float FloodUpdateTimer = 0.f;
 };

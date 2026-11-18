@@ -12,7 +12,7 @@ struct FSOLevelBalanceRow;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FGustWarningSignature, int32, GustIndex, double, StartServerTime, float, RemainingTime);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGustSignature, int32, GustIndex);
 
-// 높이별 기본 바람 + 돌풍. 박스 Forward 방향이 바람 방향
+// 돌풍. 불 때만 밀림. 박스 Forward 방향이 바람 방향
 UCLASS()
 class CH4_API ASOWindDirector : public AActor
 {

@@ -19,7 +19,22 @@ ASORooftopFlare::ASORooftopFlare()
 	// 메시 스케일 바꿔도 반경 유지
 	InteractionRange->SetUsingAbsoluteScale(true);
 	InteractionRange->SetSphereRadius(200.f);
-	InteractionRange->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	InteractionRange->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	InteractionRange->SetCollisionResponseToAllChannels(ECR_Ignore);
+	InteractionRange->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	InteractionRange->SetGenerateOverlapEvents(true);
+}
+
+void ASORooftopFlare::NotifyActorBeginOverlap(AActor* OtherActor)
+{
+	Super::NotifyActorBeginOverlap(OtherActor);
+
+	APawn* Pawn = Cast<APawn>(OtherActor);
+	const ASOGameMode* GameMode = HasAuthority() ? GetWorld()->GetAuthGameMode<ASOGameMode>() : nullptr;
+	if (Pawn && Pawn->GetPlayerState() && GameMode)
+	{
+		TryActivate(Pawn, GameMode->GetMatchId());
+	}
 }
 
 bool ASORooftopFlare::TryActivate(APawn* Activator, int32 MatchId)

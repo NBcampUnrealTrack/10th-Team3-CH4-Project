@@ -1,12 +1,17 @@
 #include "GameMode/SOGameMode.h"
 
 #include "Data/SOLevelBalanceRow.h"
+#include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "GameMode/SOGameState.h"
 #include "GameMode/SOMatchPlayerState.h"
 #include "GameMode/SOMatchState.h"
 #include "Resource/SOResourceSpawnerComponent.h"
+#include "SOInventory/SOBackpack.h"
+#include "SOInventory/SOInventoryComponent.h"
+#include "SOItem/SOPickupItem.h"
 #include "SOLogChannels.h"
+#include "SOMaterial/SOMaterial.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -93,6 +98,34 @@ void ASOGameMode::Logout(AController* Exiting)
 {
 	Super::Logout(Exiting);
 	InvalidateClientReadiness(Exiting);
+
+	// 남은 사람이 전부 죽어 있으면 실패
+	if (GetMatchState() != MatchState::InProgress || !GameState)
+	{
+		return;
+	}
+
+	int32 RemainingCount = 0;
+	int32 AliveCount = 0;
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		const ASOMatchPlayerState* MatchPlayerState = Cast<ASOMatchPlayerState>(PlayerState);
+		if (!MatchPlayerState || MatchPlayerState->IsOnlyASpectator() || (Exiting && Exiting->PlayerState == PlayerState))
+		{
+			continue;
+		}
+
+		++RemainingCount;
+		if (!MatchPlayerState->IsDead())
+		{
+			++AliveCount;
+		}
+	}
+
+	if (RemainingCount > 0 && AliveCount == 0)
+	{
+		FailMatch(GetMatchId());
+	}
 }
 
 void ASOGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
@@ -103,6 +136,12 @@ void ASOGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
 		return;
 	}
 	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+
+	// 진행 중 입장
+	if (GetMatchState() == MatchState::InProgress && NewPlayer)
+	{
+		GiveStartingItems(NewPlayer->PlayerState, GetMatchId());
+	}
 }
 
 void ASOGameMode::RestartPlayer(AController* NewPlayer)
@@ -243,15 +282,30 @@ bool ASOGameMode::KillPlayer(APlayerState* PlayerState, int32 MatchId)
 	const int32 AliveCount = GetSOGameState()->GetAlivePlayerCount();
 	UE_LOG(LogSOMatch, Log, TEXT("%s died, %d alive"), *MatchPlayerState->GetPlayerName(), AliveCount);
 
+	StopPawn(MatchPlayerState->GetPawn());
 	OnPlayerDied.Broadcast(MatchPlayerState, MatchId);
 
 	if (AliveCount == 0)
 	{
-		SetMatchState(SOMatchState::FailResult);
-		UE_LOG(LogSOMatch, Log, TEXT("Match %d failed"), MatchId);
-		OnMatchFailed.Broadcast(MatchId);
+		FailMatch(MatchId);
 	}
 	return true;
+}
+
+void ASOGameMode::FailMatch(int32 MatchId)
+{
+	SetMatchState(SOMatchState::FailResult);
+	UE_LOG(LogSOMatch, Log, TEXT("Match %d failed"), MatchId);
+	OnMatchFailed.Broadcast(MatchId);
+}
+
+void ASOGameMode::StopPawn(APawn* Pawn) const
+{
+	if (const ACharacter* Character = Cast<ACharacter>(Pawn))
+	{
+		Character->GetCharacterMovement()->StopMovementImmediately();
+		Character->GetCharacterMovement()->DisableMovement();
+	}
 }
 
 bool ASOGameMode::TryClearMatch(APawn* Activator, int32 MatchId)
@@ -280,6 +334,11 @@ bool ASOGameMode::TryClearMatch(APawn* Activator, int32 MatchId)
 
 	UE_LOG(LogSOMatch, Log, TEXT("Match %d cleared by %s (%.1fs)"), MatchId, *MatchPlayerState->GetPlayerName(), SOGameState->GetClearTime());
 	OnMatchCleared.Broadcast(MatchPlayerState, MatchId);
+
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		StopPawn(It->Get() ? It->Get()->GetPawn() : nullptr);
+	}
 	return true;
 }
 
@@ -313,6 +372,7 @@ bool ASOGameMode::RetryMatch(int32 MatchId)
 
 	ResourceSpawner->ClearResources();
 	ResetLevel();
+	DestroyResources();
 	GetSOGameState()->SetMatchId(NewMatchId);
 	OnMatchReset.Broadcast(NewMatchId);
 
@@ -424,8 +484,6 @@ void ASOGameMode::HandleMatchHasStarted()
 	}
 
 	const int32 MatchId = GetMatchId();
-	const FSOLevelBalanceRow* BalanceRow = GetBalance();
-	const int32 BondCount = BalanceRow ? BalanceRow->StartingBondCount : 1;
 
 	for (APlayerState* PlayerState : GameState->PlayerArray)
 	{
@@ -434,12 +492,66 @@ void ASOGameMode::HandleMatchHasStarted()
 			continue;
 		}
 
-		UE_LOG(LogSOMatch, Log, TEXT("%s gets %d bonds"), *PlayerState->GetPlayerName(), BondCount);
-		OnStartingItemsGiven.Broadcast(PlayerState, BondCount, MatchId);
+		GiveStartingItems(PlayerState, MatchId);
 	}
 
 	UE_LOG(LogSOMatch, Log, TEXT("Match %d started"), MatchId);
 	OnMatchStarted.Broadcast(MatchId);
+}
+
+void ASOGameMode::GiveStartingItems(APlayerState* PlayerState, int32 MatchId)
+{
+	if (!PlayerState)
+	{
+		return;
+	}
+
+	const FSOLevelBalanceRow* BalanceRow = GetBalance();
+	const int32 BondCount = BalanceRow ? BalanceRow->StartingBondCount : 1;
+	UE_LOG(LogSOMatch, Log, TEXT("%s gets %d bonds"), *PlayerState->GetPlayerName(), BondCount);
+
+	// 받는 쪽이 있으면 지급은 그쪽에서
+	if (OnStartingItemsGiven.IsBound())
+	{
+		OnStartingItemsGiven.Broadcast(PlayerState, BondCount, MatchId);
+		return;
+	}
+
+	const APawn* Pawn = PlayerState->GetPawn();
+	USOInventoryComponent* Inventory = Pawn ? Pawn->FindComponentByClass<USOInventoryComponent>() : nullptr;
+	if (!Inventory)
+	{
+		UE_LOG(LogSOMatch, Warning, TEXT("%s has no inventory"), *PlayerState->GetPlayerName());
+		return;
+	}
+
+	int32 LeftCount = BondCount;
+	for (int32 Index = 0; Index < Inventory->GetInventorySlots().Num() && LeftCount > 0; ++Index)
+	{
+		LeftCount = Inventory->AddItemToSlot(Index, TEXT("Bond"), LeftCount, 0);
+	}
+
+	if (LeftCount > 0)
+	{
+		UE_LOG(LogSOMatch, Warning, TEXT("%s: %d bonds not given"), *PlayerState->GetPlayerName(), LeftCount);
+	}
+}
+
+void ASOGameMode::DestroyResources()
+{
+	TArray<AActor*> Resources;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (It->IsA<ASOMaterial>() || It->IsA<ASOPickupItem>() || It->IsA<ASOBackpack>())
+		{
+			Resources.Add(*It);
+		}
+	}
+
+	for (AActor* Resource : Resources)
+	{
+		Resource->Destroy();
+	}
 }
 
 bool ASOGameMode::ShouldSpawnAtStartSpot(AController* Player)

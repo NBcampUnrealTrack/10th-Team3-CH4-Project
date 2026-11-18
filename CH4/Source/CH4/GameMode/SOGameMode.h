@@ -105,4 +105,10 @@ private:
 	FString CheckNetworkAdmission(const FString& Options) const;
 	TMap<TWeakObjectPtr<APlayerController>, TWeakObjectPtr<APawn>> ReadyClients;
 	TSet<int32> RescueIds;
+
+	void GiveStartingItems(APlayerState* PlayerState, int32 MatchId);
+	void FailMatch(int32 MatchId);
+	void StopPawn(APawn* Pawn) const;
+	// 플레이어가 떨어뜨리거나 설치한 것까지
+	void DestroyResources();
 };

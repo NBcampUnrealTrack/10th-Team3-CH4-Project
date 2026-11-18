@@ -14,7 +14,7 @@ class CH4_API USOEnvironmentLibrary : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 public:
-	// 건물이나 접합된 자재를 잡고 있으면 true. 로프는 제외
+	// 파이프를 잡고 있으면 true
 	UFUNCTION(BlueprintPure, Category = "Environment")
 	static bool IsHoldingFixed(APawn* Pawn);
 
