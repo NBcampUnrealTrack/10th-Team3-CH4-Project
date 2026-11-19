@@ -13,8 +13,10 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ProfilingDebugging/CsvProfiler.h"
+#include "WaterSubsystem.h"
 #include "Sound/SoundBase.h"
 #include "../Environment/SOWaterRise.h"
+#include "../Environment/SOWaveDirector.h"
 #include "../Environment/SOWindDirector.h"
 #include "../GameMode/SOGameState.h"
 #include "../GameMode/SOMatchState.h"
@@ -25,12 +27,12 @@ namespace
 {
 	TAutoConsoleVariable<int32> CVarPreviewHazard(
 		TEXT("so.FX.PreviewHazard"), 0,
-		TEXT("Preview hazard FX once on this screen. 1 = gust (2s warning, 3s gust)."),
+		TEXT("Preview hazard FX once on this screen. 1 = gust (2s warning, 3s gust), 2 = wave (5s warning, then hit above your feet)."),
 		ECVF_Cheat);
 
 	TAutoConsoleVariable<float> CVarForceWind(
 		TEXT("so.FX.ForceWind"), 0.f,
-		TEXT("Show wind streaks at this wind scale even outside a match (0 = off)."),
+		TEXT("Use this wind scale even outside a match (0 = off). Streaks only show during a gust (use with so.FX.PreviewHazard 1 or so.FX.HoldGust 1)."),
 		ECVF_Cheat);
 
 	TAutoConsoleVariable<int32> CVarEnable(
@@ -59,6 +61,12 @@ namespace
 
 	int32 GBenchMode = -1;
 
+	// 측정용: 파도 때 수면이 오르내리며 SetOceanFloodHeight 가 불리는 비용을 잰다.
+	// >0 = N 프레임마다 0 수면 고정 / 1 매 프레임 변경(파도 중 상황) / 2 0.25초마다 변경을 돌아가며, CSV 열 SOHazardFX/BenchFlood
+	TAutoConsoleVariable<int32> CVarBenchFlood(
+		TEXT("so.FX.BenchFlood"), 0,
+		TEXT("Benchmark only. >0 = every N frames cycle 0 static water / 1 flood height change every frame / 2 change every 0.25s."),
+		ECVF_Cheat);
 
 	bool IsLegacyRenderDirty()
 	{
@@ -68,6 +76,9 @@ namespace
 	constexpr int32 RibbonPool = 28;
 	constexpr int32 DustPool = 50;
 	constexpr int32 PaperPool = 20;
+	constexpr int32 SprayPool = 48;
+	constexpr int32 CrestCount = 7;
+	constexpr float CrestWidth = 2000.f;
 	constexpr float RibbonLength = 600.f;
 	const FVector Parked(0.f, 0.f, -100000.f);
 
@@ -105,6 +116,8 @@ ASOHazardFX::ASOHazardFX()
 	RibbonMeshes = { MakeMesh(TEXT("Ribbon0"), 7), MakeMesh(TEXT("Ribbon1"), 7), MakeMesh(TEXT("Ribbon2"), 7) };
 	DustMesh = MakeMesh(TEXT("Dust"), 0);
 	PaperMesh = MakeMesh(TEXT("Paper"), 0);
+	CrestMesh = MakeMesh(TEXT("Crest"), 0);
+	SprayMesh = MakeMesh(TEXT("Spray"), 0);
 
 	auto MakeAudio = [this, Root](const TCHAR* Name)
 	{
@@ -117,6 +130,8 @@ ASOHazardFX::ASOHazardFX()
 	WindAudio = MakeAudio(TEXT("WindAudio"));
 	GustRiseAudio = MakeAudio(TEXT("GustRiseAudio"));
 	GustBlowAudio = MakeAudio(TEXT("GustBlowAudio"));
+	WaveApproachAudio = MakeAudio(TEXT("WaveApproachAudio"));
+	WaveCrashAudio = MakeAudio(TEXT("WaveCrashAudio"));
 }
 
 void ASOHazardFX::BeginPlay()
@@ -158,10 +173,18 @@ void ASOHazardFX::BeginPlay()
 	};
 	FillPool(DustMesh, LoadNamed<UStaticMesh>(FXDir, TEXT("SM_SOWindDust")), Dust, DustPool);
 	FillPool(PaperMesh, LoadNamed<UStaticMesh>(FXDir, TEXT("SM_SOWindPaper")), Paper, PaperPool);
+	FillPool(SprayMesh, LoadNamed<UStaticMesh>(FXDir, TEXT("SM_SOSprayChunk")), Spray, SprayPool);
+	CrestMesh->SetStaticMesh(LoadNamed<UStaticMesh>(FXDir, TEXT("SM_SOWaveCrest")));
+	for (int32 Index = 0; Index < CrestCount; ++Index)
+	{
+		CrestMesh->AddInstance(FTransform(FRotator::ZeroRotator, Parked, FVector::ZeroVector), true);
+	}
 
 	WindAudio->SetSound(LoadNamed<USoundBase>(AudioDir, TEXT("SW_SOWindLoop")));
 	GustRiseAudio->SetSound(LoadNamed<USoundBase>(AudioDir, TEXT("SW_SOGustRise")));
 	GustBlowAudio->SetSound(LoadNamed<USoundBase>(AudioDir, TEXT("SW_SOGustBlow")));
+	WaveApproachAudio->SetSound(LoadNamed<USoundBase>(AudioDir, TEXT("SW_SOWaveApproach")));
+	WaveCrashAudio->SetSound(LoadNamed<USoundBase>(AudioDir, TEXT("SW_SOWaveCrash")));
 	WindAudio->SetVolumeMultiplier(0.001f);
 	WindAudio->Play();
 
@@ -174,6 +197,11 @@ void ASOHazardFX::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		Wind->OnGustWarning.RemoveDynamic(this, &ASOHazardFX::HandleGustWarning);
 		Wind->OnGustStarted.RemoveDynamic(this, &ASOHazardFX::HandleGustStarted);
+	}
+	if (ASOWaveDirector* Wave = WaveDirector.Get())
+	{
+		Wave->OnWaveWarning.RemoveDynamic(this, &ASOHazardFX::HandleWaveWarning);
+		Wave->OnWaveHit.RemoveDynamic(this, &ASOHazardFX::HandleWaveHit);
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -190,6 +218,17 @@ void ASOHazardFX::FindWorldActors()
 			WindBox = It->FindComponentByClass<UBoxComponent>();
 			It->OnGustWarning.AddUniqueDynamic(this, &ASOHazardFX::HandleGustWarning);
 			It->OnGustStarted.AddUniqueDynamic(this, &ASOHazardFX::HandleGustStarted);
+		}
+	}
+	if (!WaveDirector.IsValid())
+	{
+		TActorIterator<ASOWaveDirector> It(World);
+		if (It)
+		{
+			WaveDirector = *It;
+			WaveBox = It->FindComponentByClass<UBoxComponent>();
+			It->OnWaveWarning.AddUniqueDynamic(this, &ASOHazardFX::HandleWaveWarning);
+			It->OnWaveHit.AddUniqueDynamic(this, &ASOHazardFX::HandleWaveHit);
 		}
 	}
 	if (!WaterRise.IsValid())
@@ -227,23 +266,34 @@ bool ASOHazardFX::IsInBox(const UBoxComponent* Box, const FVector& Location)
 
 bool ASOHazardFX::IsIdle(float Now) const
 {
-	return ActiveStreaks == 0 && ActiveBits == 0
-		&& Now >= GustEnd && Now >= GustWarnEnd && PreviewGustAt < 0.f
-		&& SmoothedIntensity < 0.01f && WindVolume < 0.002f;
+	// 바람 연출은 돌풍 경고~돌풍 동안만 하므로 바람 세기와 상관없이 돌풍이 없으면 쉰다
+	return ActiveStreaks == 0 && ActiveBits == 0 && !bWaveActive
+		&& Now >= GustEnd && Now >= GustWarnEnd && PreviewGustAt < 0.f && PreviewWaveHitAt < 0.f
+		&& WindVolume < 0.002f;
+}
+
+void ASOHazardFX::SetMeshesShown(bool bShow)
+{
+	if (bMeshesShown == bShow)
+	{
+		return;
+	}
+	bMeshesShown = bShow;
+	for (UInstancedStaticMeshComponent* Mesh : RibbonMeshes)
+	{
+		Mesh->SetVisibility(bShow);
+	}
+	for (UInstancedStaticMeshComponent* Mesh : { DustMesh.Get(), PaperMesh.Get(), CrestMesh.Get(), SprayMesh.Get() })
+	{
+		Mesh->SetVisibility(bShow);
+	}
 }
 
 void ASOHazardFX::SetFXHidden(bool bHide)
 {
 	bFXHidden = bHide;
-	for (UInstancedStaticMeshComponent* Mesh : RibbonMeshes)
-	{
-		Mesh->SetVisibility(!bHide);
-	}
-	for (UInstancedStaticMeshComponent* Mesh : { DustMesh.Get(), PaperMesh.Get() })
-	{
-		Mesh->SetVisibility(!bHide);
-	}
-	for (UAudioComponent* Audio : { WindAudio.Get(), GustRiseAudio.Get(), GustBlowAudio.Get() })
+	SetMeshesShown(!bHide);
+	for (UAudioComponent* Audio : { WindAudio.Get(), GustRiseAudio.Get(), GustBlowAudio.Get(), WaveApproachAudio.Get(), WaveCrashAudio.Get() })
 	{
 		if (bHide)
 		{
@@ -291,7 +341,7 @@ void ASOHazardFX::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (Now >= NextFindTime && (!WindDirector.IsValid() || !WaterRise.IsValid()))
+	if (Now >= NextFindTime && (!WindDirector.IsValid() || !WaveDirector.IsValid() || !WaterRise.IsValid()))
 	{
 		NextFindTime = Now + 2.f;
 		FindWorldActors();
@@ -303,8 +353,26 @@ void ASOHazardFX::Tick(float DeltaSeconds)
 	if (GBenchMode >= 0)
 	{
 		CSV_CUSTOM_STAT(SOHazardFX, BenchMode, GBenchMode, ECsvCustomStatOp::Set);
-		CSV_CUSTOM_STAT(SOHazardFX, ActiveStreaks, ActiveStreaks, ECsvCustomStatOp::Set);
-		CSV_CUSTOM_STAT(SOHazardFX, ActiveBits, ActiveBits, ECsvCustomStatOp::Set);
+	}
+	// 화면에 나온 조각 수 (CSV 프로파일러가 기록 중일 때만 남는다)
+	CSV_CUSTOM_STAT(SOHazardFX, ActiveStreaks, ActiveStreaks, ECsvCustomStatOp::Set);
+	CSV_CUSTOM_STAT(SOHazardFX, ActiveBits, ActiveBits, ECsvCustomStatOp::Set);
+
+	if (const int32 FloodCycle = CVarBenchFlood.GetValueOnGameThread())
+	{
+		const int32 FloodMode = int32((GFrameCounter / uint64(FloodCycle)) % 3);
+		CSV_CUSTOM_STAT(SOHazardFX, BenchFlood, FloodMode, ECsvCustomStatOp::Set);
+		if (UWaterSubsystem* Water = UWaterSubsystem::GetWaterSubsystem(GetWorld()))
+		{
+			// 50cm 를 기준으로 2cm 씩 흔든다 (수면이 한쪽으로 계속 오르지 않게)
+			const bool bChange = FloodMode == 1 || (FloodMode == 2 && Now >= NextBenchFloodTime);
+			if (bChange)
+			{
+				NextBenchFloodTime = Now + 0.25f;
+				bBenchFloodUp = !bBenchFloodUp;
+				Water->SetOceanFloodHeight(bBenchFloodUp ? 52.f : 50.f);
+			}
+		}
 	}
 
 	// 켜고 끈 프레임 비교용
@@ -350,11 +418,26 @@ void ASOHazardFX::Tick(float DeltaSeconds)
 			StartGustWarning(Now, 2.f);
 			PreviewGustAt = Now + 2.f;
 		}
+		else if (Preview == 2)
+		{
+			float FeetZ = ViewLocation.Z - 150.f;
+			if (const ACharacter* Character = Cast<ACharacter>(Pawn))
+			{
+				FeetZ = Character->GetActorLocation().Z - Character->GetSimpleCollisionHalfHeight();
+			}
+			StartWaveWarning(Now, 5.f, FeetZ + 250.f);
+			PreviewWaveHitAt = Now + 5.f;
+		}
 	}
 	if (PreviewGustAt >= 0.f && Now >= PreviewGustAt)
 	{
 		PreviewGustAt = -1.f;
 		StartGust(Now, 3.f);
+	}
+	if (PreviewWaveHitAt >= 0.f && Now >= PreviewWaveHitAt)
+	{
+		PreviewWaveHitAt = -1.f;
+		HitWave(Now, Pawn);
 	}
 
 	if (CVarHoldGust.GetValueOnGameThread() != 0 || (WindDirector.IsValid() && WindDirector->IsGustActive()))
@@ -362,11 +445,12 @@ void ASOHazardFX::Tick(float DeltaSeconds)
 		GustEnd = FMath::Max(GustEnd, Now + 0.25f);
 	}
 
-	const float Intensity = CalcWindIntensity(Pawn, Now);
-	if (Intensity <= 0.f && IsIdle(Now))
+	// 쉬는 중: 돌풍 구간도, 화면 조각도, 파도도 없다.
+	// 바람 세기 계산(바람 막힘 트레이스 포함) 전에 끝내고, 조각 메시는 숨겨 렌더러 장면에서도 뺀다
+	if (IsIdle(Now))
 	{
-		// 바람도, 날리는 조각도, 파도도 없다: 소리만 꺼 두고 끝
-		SmoothedIntensity = 0.f;
+		bWasIdle = true;
+		SetMeshesShown(false);
 		WindVolume = 0.f;
 		if (WindAudio->IsPlaying() && WindAudio->VolumeMultiplier > 0.001f)
 		{
@@ -374,9 +458,25 @@ void ASOHazardFX::Tick(float DeltaSeconds)
 		}
 		return;
 	}
+	SetMeshesShown(true);
+
+	if (bWasIdle)
+	{
+		// 쉬는 동안 바람 막힘을 안 봤으니 깨어나면 바로 다시 본다
+		NextShelterCheck = 0.f;
+	}
+	const float Intensity = CalcWindIntensity(Pawn, Now);
+	if (bWasIdle)
+	{
+		// 깨어난 첫 프레임: 바람 세기를 지금 위치 값으로 바로 맞춘다 (0에서 천천히 올라오지 않게)
+		bWasIdle = false;
+		SmoothedIntensity = Intensity;
+	}
 	TickWind(DeltaSeconds, Now, ViewLocation, ViewRotation, Intensity);
 	TickBits(Dust, DustMesh, DeltaSeconds, Now, 250.f);
 	TickBits(Paper, PaperMesh, DeltaSeconds, Now, 120.f);
+	TickBits(Spray, SprayMesh, DeltaSeconds, Now, 980.f);
+	TickWave(Now, Pawn);
 }
 
 void ASOHazardFX::TickWind(float DeltaSeconds, float Now, const FVector& ViewLocation, const FRotator& ViewRotation, float Intensity)
@@ -387,18 +487,19 @@ void ASOHazardFX::TickWind(float DeltaSeconds, float Now, const FVector& ViewLoc
 	const float Ramp = bWarn ? FMath::Clamp((Now - GustWarnStart) / FMath::Max(GustWarnEnd - GustWarnStart, 0.1f), 0.f, 1.f) : 0.f;
 	const bool bGust = Now < GustEnd;
 
-	float RateMul = 1.f;
+	// 바람결은 돌풍 때만: 경고 동안 0에서 점점 늘고, 부는 동안 가장 많다 (평소 바람은 사람을 밀지 않는다)
+	float RateMul = 0.f;
 	float Speed = StreakSpeed + 350.f * SmoothedIntensity;
 	float Width = 1.f;
 	float Life = StreakLife;
 	if (bWarn)
 	{
-		RateMul *= 1.f + 1.8f * Ramp;
+		RateMul = 2.8f * Ramp;
 		Width += 0.5f * Ramp;
 	}
 	if (bGust)
 	{
-		RateMul *= 3.5f;
+		RateMul = 3.5f;
 		Speed *= 2.f;
 		Width = 1.35f;
 		Life *= 0.75f;
@@ -470,7 +571,7 @@ void ASOHazardFX::TickWind(float DeltaSeconds, float Now, const FVector& ViewLoc
 		}
 	}
 
-	// 기본 바람 소리 (돌풍·경고 때 커진다)
+	// 바람 소리도 돌풍 때만: 경고 동안 점점 커지고 부는 동안 가장 크다
 	float TargetVolume = Intensity > 0.f ? FMath::Clamp(0.12f + 0.33f * SmoothedIntensity, 0.f, 0.8f) : 0.f;
 	if (bGust)
 	{
@@ -478,7 +579,11 @@ void ASOHazardFX::TickWind(float DeltaSeconds, float Now, const FVector& ViewLoc
 	}
 	else if (bWarn)
 	{
-		TargetVolume *= 1.f + 0.3f * Ramp;
+		TargetVolume *= 1.3f * Ramp;
+	}
+	else
+	{
+		TargetVolume = 0.f;
 	}
 	WindVolume = FMath::FInterpTo(WindVolume, TargetVolume, DeltaSeconds, 2.f);
 	if (WindAudio->Sound)
@@ -590,6 +695,115 @@ void ASOHazardFX::TickBits(TArray<FBit>& Bits, UInstancedStaticMeshComponent* Me
 	}
 }
 
+void ASOHazardFX::TickWave(float Now, const APawn* Pawn)
+{
+	if (!bWaveActive)
+	{
+		return;
+	}
+
+	const float Since = Now - WaveHitTime;
+	if (Since > 2.5f)
+	{
+		bWaveActive = false;
+		for (int32 Index = 0; Index < CrestCount; ++Index)
+		{
+			CrestMesh->UpdateInstanceTransform(Index, FTransform(FRotator::ZeroRotator, Parked, FVector::ZeroVector), true, false, true);
+		}
+		return;
+	}
+
+	const FVector Dir = WaveDirector.IsValid() ? WaveDirector->GetActorForwardVector().GetSafeNormal2D() : FVector::ForwardVector;
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Dir);
+	const FVector Center = Pawn ? Pawn->GetActorLocation() : GetActorLocation();
+	const float WaterZ = WaterRise.IsValid() ? WaterRise->GetWaterZWithWave() : WaveCrestZ - 250.f;
+
+	float TopZ;
+	float ScaleZ;
+	if (Since < 0.f)
+	{
+		// 다가오며 솟는다
+		const float Warn = FMath::Clamp((Now - WaveWarnStart) / FMath::Max(WaveHitTime - WaveWarnStart, 0.1f), 0.f, 1.f);
+		const float Grow = 0.35f + 0.65f * FMath::SmoothStep(0.f, 1.f, Warn);
+		TopZ = FMath::Lerp(WaterZ, WaveCrestZ, Grow);
+		ScaleZ = Grow;
+	}
+	else
+	{
+		// 지나간 뒤 가라앉는다
+		const float Sink = Since / 2.5f;
+		TopZ = FMath::Lerp(WaveCrestZ, WaterZ - 80.f, Sink);
+		ScaleZ = 1.f - 0.5f * Sink;
+	}
+
+	// 마루 꼭대기가 맞는 순간에 내 위치를 지난다
+	const FVector Along = Dir * (FVector::DotProduct(Center, Dir) + CrestSpeed * Since);
+	const FVector Across = Right * FVector::DotProduct(Center, Right);
+	const FRotator Rotation(0.f, Dir.Rotation().Yaw, 0.f);
+	for (int32 Index = 0; Index < CrestCount; ++Index)
+	{
+		const float Offset = (Index - CrestCount / 2) * CrestWidth;
+		FVector Location = Along + Across + Right * Offset;
+		Location.Z = TopZ;
+		CrestMesh->UpdateInstanceTransform(Index, FTransform(Rotation, Location, FVector(1.f, 1.f, ScaleZ)), true, false, true);
+	}
+	if (IsLegacyRenderDirty())
+	{
+		CrestMesh->MarkRenderStateDirty();
+	}
+}
+
+void ASOHazardFX::HitWave(float Now, const APawn* Pawn)
+{
+	UE_LOG(LogTemp, Log, TEXT("[HazardFX] wave hit at %.2f"), Now);
+	bWaveHit = true;
+	WaveHitTime = Now;
+	if (!bWaveActive)
+	{
+		// 경고를 못 받은 경우(늦게 들어옴 등)에도 마루는 지나가게
+		bWaveActive = true;
+		WaveWarnStart = Now - 0.1f;
+	}
+	WaveApproachAudio->FadeOut(0.3f, 0.f);
+
+	bool bInRange = false;
+	if (Pawn)
+	{
+		FVector Feet = Pawn->GetActorLocation();
+		Feet.Z -= Pawn->GetSimpleCollisionHalfHeight();
+		bInRange = Feet.Z <= WaveCrestZ && (!WaveDirector.IsValid() || IsInBox(WaveBox.Get(), Feet));
+	}
+
+	if (!bInRange)
+	{
+		PlayOnce(WaveCrashAudio, 0.45f);
+		Shake(0.15f, 0.5f);
+		return;
+	}
+
+	PlayOnce(WaveCrashAudio, 1.f);
+	Shake(1.f, 0.9f);
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	APawn* ViewPawn = nullptr;
+	if (!GetView(ViewLocation, ViewRotation, ViewPawn))
+	{
+		return;
+	}
+	const FVector Forward = ViewRotation.Vector();
+	const FVector Right = FRotationMatrix(ViewRotation).GetUnitAxis(EAxis::Y);
+	const FVector Dir = WaveDirector.IsValid() ? WaveDirector->GetActorForwardVector().GetSafeNormal2D() : FVector::ForwardVector;
+	for (int32 Index = 0; Index < 40; ++Index)
+	{
+		const FVector Location = ViewLocation + Forward * FMath::FRandRange(140.f, 320.f) + Right * FMath::FRandRange(-200.f, 200.f)
+			+ FVector(0.f, 0.f, FMath::FRandRange(-90.f, 30.f));
+		const FVector Velocity = FVector(0.f, 0.f, FMath::FRandRange(250.f, 650.f)) + Dir * FMath::FRandRange(100.f, 500.f)
+			+ Right * FMath::FRandRange(-250.f, 250.f);
+		SpawnBit(Spray, Now, Location, Velocity, FMath::FRandRange(0.9f, 1.5f), FMath::FRandRange(0.4f, 1.3f));
+	}
+}
+
 void ASOHazardFX::Shake(float Strength, float Duration)
 {
 	if (bFXHidden)
@@ -621,6 +835,21 @@ void ASOHazardFX::HandleGustStarted(int32 GustIndex)
 	StartGust(GetWorld()->GetTimeSeconds(), 3.f);
 }
 
+void ASOHazardFX::HandleWaveWarning(int32 WaveIndex, double HitServerTime, float RemainingTime, float CrestZ)
+{
+	StartWaveWarning(GetWorld()->GetTimeSeconds(), RemainingTime, CrestZ);
+}
+
+void ASOHazardFX::HandleWaveHit(int32 WaveIndex, float CrestZ)
+{
+	WaveCrestZ = CrestZ;
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	APawn* Pawn = nullptr;
+	GetView(ViewLocation, ViewRotation, Pawn);
+	HitWave(GetWorld()->GetTimeSeconds(), Pawn);
+}
+
 void ASOHazardFX::StartGustWarning(float Now, float Remaining)
 {
 	UE_LOG(LogTemp, Log, TEXT("[HazardFX] gust warning at %.2f (%.1fs)"), Now, Remaining);
@@ -642,3 +871,13 @@ void ASOHazardFX::StartGust(float Now, float Duration)
 	}
 }
 
+void ASOHazardFX::StartWaveWarning(float Now, float Remaining, float CrestZ)
+{
+	UE_LOG(LogTemp, Log, TEXT("[HazardFX] wave warning at %.2f (%.1fs) crest %.0f"), Now, Remaining, CrestZ);
+	bWaveActive = true;
+	bWaveHit = false;
+	WaveWarnStart = Now;
+	WaveHitTime = Now + FMath::Max(Remaining, 0.1f);
+	WaveCrestZ = CrestZ;
+	PlayOnce(WaveApproachAudio, 0.9f);
+}
