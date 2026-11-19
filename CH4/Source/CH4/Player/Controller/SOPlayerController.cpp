@@ -13,6 +13,7 @@
 #include "SOInventory/SOInventoryComponent.h"
 #include "InputMappingContext.h"
 #include "UI/SOHUDWidget.h"
+#include "UI/SOMatchGuideWidget.h"
 #include "UI/SOPauseMenuWidget.h"
 #include "Cinematics/SOCinematicSubsystem.h"
 #include "GameMode/SOGameMode.h"
@@ -85,6 +86,7 @@ ASOPlayerController::ASOPlayerController()
 {
 	ResultScreenClass = USOResultWidget::StaticClass();
 	SpectateWidgetClass = USOSpectateWidget::StaticClass();
+	MatchGuideWidgetClass = USOMatchGuideWidget::StaticClass();
 
 	// 캐릭터와 같은 시점·행동 액션 (BP 에서 바꿀 수 있다)
 	static ConstructorHelpers::FObjectFinder<UInputAction> LookFinder(TEXT("/Game/Stick_On/Input/InputAction/IA_Look.IA_Look"));
@@ -327,6 +329,11 @@ void ASOPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		SpectateWidget->RemoveFromParent();
 		SpectateWidget = nullptr;
 	}
+	if (MatchGuideWidget)
+	{
+		MatchGuideWidget->RemoveFromParent();
+		MatchGuideWidget = nullptr;
+	}
 	if (ResultScreen)
 	{
 		ResultScreen->RemoveFromParent();
@@ -399,6 +406,15 @@ void ASOPlayerController::EnsureLocalUI()
 		{
 			HUDWidget->AddToViewport(HUDZOrder);
 			HUDWidget->BindPawn(GetPawn());
+		}
+	}
+	// HUD 를 따라 숨고 보이는 안내. HUD 보다 한 칸 위
+	if (!MatchGuideWidget && MatchGuideWidgetClass)
+	{
+		MatchGuideWidget = CreateWidget<USOMatchGuideWidget>(this, MatchGuideWidgetClass);
+		if (MatchGuideWidget)
+		{
+			MatchGuideWidget->AddToViewport(HUDZOrder + 1);
 		}
 	}
 

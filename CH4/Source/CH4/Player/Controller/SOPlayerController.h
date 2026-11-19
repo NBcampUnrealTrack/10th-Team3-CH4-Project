@@ -146,6 +146,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
 	TSubclassOf<class USOSpectateWidget> SpectateWidgetClass;
 
+	// HUD 위에 겹치는 경기 안내 (판자 튜토리얼·수위계·대기 알림)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|UI")
+	TSubclassOf<class USOMatchGuideWidget> MatchGuideWidgetClass;
+
 	// 팀원 발밑에서 이만큼 위를 중심으로 돈다 (cm)
 	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
 	float SpectatePivotHeight = 130.f;
@@ -211,6 +215,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USOHUDWidget> HUDWidget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class USOMatchGuideWidget> MatchGuideWidget;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USOPauseMenuWidget> PauseMenu;
