@@ -28,6 +28,11 @@ public:
 
 	virtual void Reset() override;
 
+protected:
+	// 재접속 때 사망·구조 기록 유지
+	virtual void CopyProperties(APlayerState* PlayerState) override;
+	virtual void OverrideWith(APlayerState* PlayerState) override;
+
 private:
 	UFUNCTION()
 	void OnRep_PlayerMatchData();
