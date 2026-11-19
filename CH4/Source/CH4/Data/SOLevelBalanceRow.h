@@ -106,4 +106,10 @@ struct FSOLevelBalanceRow : public FTableRowBase
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gust")
 	float GustMultiplier = 3.f;
+
+	// 바람·파도·물살이 판자(물리 물체)를 미는 거리 (cm). 살아 있는 플레이어 누구에게서도 이보다 먼 판자는 밀지 않고 잠든 채로 둔다.
+	// 멀리서 판자가 한꺼번에 깨어나면 물리·틱·복제·그림자 갱신이 같이 늘어난다. 0 이하 = 제한 없음
+	// 파도에 본드가 풀리거나 손에서 놓치는 것은 거리와 상관없이 그대로 일어난다
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Performance")
+	float HazardPlankPlayerRange = 4000.f;
 };

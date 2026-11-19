@@ -213,7 +213,8 @@ public:
 	//   - 새로 물리가 켜진 판자는 파도 방향으로 날아간다
 	//   - 마지막에 구조를 한 번 다시 검사한다 (풀린 판자에 기대던 판자는 연쇄로 떨어짐)
 	// 파도 디렉터의 OnWaveHit 를 USOPlankWaveSubsystem 이 받아 부른다
-	static void ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const FVector& WaveDirection, float CrestZ);
+	// LaunchRange: 살아 있는 플레이어 누구에게서도 이보다 먼 판자는 날려 보내지 않는다 (놓치기·본드 풀림은 그대로). 0 이하 = 제한 없음
+	static void ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const FVector& WaveDirection, float CrestZ, float LaunchRange = 0.f);
 
 	// 정적 표면이 접합 대상이 될 수 있는지 (Static, 판자 아님, NoJoint 태그 없음, 판자와 충돌)
 	bool CanJoinToSurface(const UPrimitiveComponent* Surface) const;

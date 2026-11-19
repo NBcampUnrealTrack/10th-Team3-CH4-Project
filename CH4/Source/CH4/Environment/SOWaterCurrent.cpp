@@ -66,6 +66,7 @@ void ASOWaterCurrent::ApplyCurrent(float DeltaSeconds, const FSOLevelBalanceRow&
 
 	TArray<UPrimitiveComponent*> Bodies;
 	USOEnvironmentLibrary::GetPhysicsBodies(GetWorld(), Area->GetComponentLocation(), Area->GetComponentQuat(), Area->GetScaledBoxExtent(), Bodies);
+	USOEnvironmentLibrary::KeepBodiesNearPlayers(GetWorld(), Bodies, USOEnvironmentLibrary::GetHazardBodyRange(BalanceRow.HazardPlankPlayerRange));
 
 	// 고정된 물체만 물살을 막음
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(WaterCurrentFlow), false);

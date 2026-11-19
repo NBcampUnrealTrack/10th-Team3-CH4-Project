@@ -141,6 +141,7 @@ void ASOWaveDirector::ApplyWave(int32 WaveIndex, float CrestZ, const FSOLevelBal
 	int32 PushedBodies = 0;
 	TArray<UPrimitiveComponent*> Bodies;
 	USOEnvironmentLibrary::GetPhysicsBodies(GetWorld(), Area->GetComponentLocation(), Area->GetComponentQuat(), Area->GetScaledBoxExtent(), Bodies);
+	USOEnvironmentLibrary::KeepBodiesNearPlayers(GetWorld(), Bodies, USOEnvironmentLibrary::GetHazardBodyRange(BalanceRow.HazardPlankPlayerRange));
 	for (UPrimitiveComponent* Body : Bodies)
 	{
 		if (Body->Bounds.GetBox().Min.Z <= CrestZ && USOEnvironmentLibrary::PushComponent(Body, PushParams))
@@ -151,6 +152,12 @@ void ASOWaveDirector::ApplyWave(int32 WaveIndex, float CrestZ, const FSOLevelBal
 
 	UE_LOG(LogSOEnvironment, Log, TEXT("Wave %d hit: crest %.0f, pushed %d pawns %d bodies, %d held"),
 		WaveIndex, CrestZ, PushedPawns, PushedBodies, HeldPawns);
+}
+
+float ASOWaveDirector::GetPlankPlayerRange() const
+{
+	const FSOLevelBalanceRow* BalanceRow = Balance.GetRow<FSOLevelBalanceRow>(TEXT("SOWaveDirector"));
+	return USOEnvironmentLibrary::GetHazardBodyRange(BalanceRow ? BalanceRow->HazardPlankPlayerRange : 0.f);
 }
 
 bool ASOWaveDirector::IsInArea(const FVector& Location) const

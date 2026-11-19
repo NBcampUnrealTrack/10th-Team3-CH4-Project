@@ -95,5 +95,5 @@ void USOPlankWaveSubsystem::ApplyWaveNow(float CrestZ)
 	const ASOWaveDirector* Director = WaveDirector.Get();
 	const UBoxComponent* Area = Director ? Director->FindComponentByClass<UBoxComponent>() : nullptr;
 	const FVector Direction = Director ? Director->GetActorForwardVector() : FVector::ForwardVector;
-	ASOMaterial::ApplyWaveHit(GetWorld(), Area, Direction, CrestZ);
+	ASOMaterial::ApplyWaveHit(GetWorld(), Area, Direction, CrestZ, Director ? Director->GetPlankPlayerRange() : 0.f);
 }

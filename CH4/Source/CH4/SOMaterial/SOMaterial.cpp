@@ -1,6 +1,7 @@
 #include "SOMaterial.h"
 
 #include "Camera/CameraComponent.h"
+#include "Environment/SOEnvironmentLibrary.h"
 #include "Components/BoxComponent.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
@@ -1530,7 +1531,7 @@ bool ASOMaterial::RemoveBondJoints()
 	return Removed > 0;
 }
 
-void ASOMaterial::ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const FVector& WaveDirection, float CrestZ)
+void ASOMaterial::ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const FVector& WaveDirection, float CrestZ, float LaunchRange)
 {
 	if (!World || World->GetNetMode() == NM_Client)
 	{
@@ -1626,7 +1627,9 @@ void ASOMaterial::ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const F
 	int32 Launched = 0;
 	for (ASOMaterial* Plank : Launch)
 	{
-		if (IsValid(Plank) && Plank->MeshComponent->IsSimulatingPhysics())
+		// 멀리 있는 판자는 날리지 않는다 (풀린 판자는 제자리에서 떨어지기만 한다)
+		if (IsValid(Plank) && Plank->MeshComponent->IsSimulatingPhysics()
+			&& USOEnvironmentLibrary::IsNearAlivePlayer(World, Plank->MeshComponent->Bounds.GetBox(), LaunchRange))
 		{
 			Plank->MeshComponent->AddImpulse(
 				Direction * Plank->WaveLaunchSpeed + FVector::UpVector * Plank->WaveLaunchUpSpeed, NAME_None, true);

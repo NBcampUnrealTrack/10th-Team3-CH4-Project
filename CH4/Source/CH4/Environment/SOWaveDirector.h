@@ -27,6 +27,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Environment")
 	bool IsWarningActive() const;
 
+	// 판자를 날려 보내는 거리 (밸런스 HazardPlankPlayerRange, 콘솔 so.Hazard.PlankRange 우선). 0 이하 = 제한 없음
+	float GetPlankPlayerRange() const;
+
 	UPROPERTY(BlueprintAssignable, Category = "Environment")
 	FWaveWarningSignature OnWaveWarning;
 
