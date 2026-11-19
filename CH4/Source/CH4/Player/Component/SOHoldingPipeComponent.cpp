@@ -9,6 +9,14 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Player/Animation/SOAnimInstance.h"
 #include "Net/UnrealNetwork.h"
+#include "DrawDebugHelpers.h"
+#include "HAL/IConsoleManager.h"
+
+// 파이프 잡기 판정 선. 평소에는 그리지 않는다 (개발 확인용)
+static TAutoConsoleVariable<bool> CVarDebugPipe(
+	TEXT("so.Debug.Pipe"),
+	false,
+	TEXT("1 = draw the pipe grab traces."));
 
 namespace
 {
@@ -74,7 +82,10 @@ bool USOHoldingPipeComponent::TryGrab()
 	Params.AddIgnoredActor(OwnerActor);
 
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(HitReult, Start, End, ECC_Visibility, Params);
-	DrawDebugLine(GetWorld(), Start, End, bHit ? FColor::Green : FColor::Red, false, 1.f, 0, 2.f);
+	if (CVarDebugPipe.GetValueOnGameThread())
+	{
+		DrawDebugLine(GetWorld(), Start, End, bHit ? FColor::Green : FColor::Red, false, 1.f, 0, 2.f);
+	}
 
 	AActor* HitPipe = HitReult.GetActor();
 	if (!bHit || !IsValid(HitPipe) || !HitPipe->ActorHasTag(TEXT("Pipe")))
@@ -179,7 +190,10 @@ bool USOHoldingPipeComponent::IsPipeInFront()
 	Params.AddIgnoredActor(OwnerActor);
 
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
-	DrawDebugLine(GetWorld(), Start, End, bHit ? FColor::Green : FColor::Red, false, 0.1f);
+	if (CVarDebugPipe.GetValueOnGameThread())
+	{
+		DrawDebugLine(GetWorld(), Start, End, bHit ? FColor::Green : FColor::Red, false, 0.1f);
+	}
 
 	return bHit && Hit.GetActor() && Hit.GetActor()->ActorHasTag(TEXT("Pipe"));
 }
