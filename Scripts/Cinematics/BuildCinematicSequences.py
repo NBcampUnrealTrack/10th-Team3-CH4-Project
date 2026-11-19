@@ -813,6 +813,9 @@ try:
         build_intro()
     if only in ('', 'escape'):
         build_escape()
+    # 다시 만든 시퀀스에 소리도 다시 넣는다 (소리 에셋이 없으면 건너뜀)
+    import AddCinematicAudio  # noqa: E402
+    AddCinematicAudio.run()
 except Exception as e:
     import traceback
     say('FAILED: %s\n%s' % (e, traceback.format_exc()))

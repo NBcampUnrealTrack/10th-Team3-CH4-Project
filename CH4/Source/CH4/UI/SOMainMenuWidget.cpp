@@ -63,6 +63,7 @@ void USOMainMenuRoomEntry::NativeOnInitialized()
 	Style.SetNormal(SOUI::MakeBrush(SOUI::Paper, SOUI::Ink, 2.f, 12.f));
 	Style.SetHovered(SOUI::MakeBrush(SOUI::Paper, SOUI::Accent, 3.f, 12.f));
 	Style.SetPressed(SOUI::MakeBrush(SOUI::PaperPressed, SOUI::Accent, 3.f, 12.f));
+	SOUI::ApplyButtonSounds(Style);
 	Style.SetDisabled(SOUI::MakeBrush(SOUI::Paper, SOUI::InkSoft, 2.f, 12.f));
 	Style.SetNormalPadding(FMargin(0.f));
 	Style.SetPressedPadding(FMargin(0.f));
@@ -306,6 +307,7 @@ UButton* USOMainMenuWidget::MakeMenuButton(UVerticalBox* Parent, const FText& La
 	Style.SetNormal(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
 	Style.SetHovered(SOUI::MakeBrush(Fill, SOUI::Accent, 3.f, Radius));
 	Style.SetPressed(SOUI::MakeBrush(PressedFill, SOUI::Accent, 3.f, Radius));
+	SOUI::ApplyButtonSounds(Style);
 	Style.SetDisabled(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
 	Style.SetNormalPadding(FMargin(0.f));
 	Style.SetPressedPadding(FMargin(0.f));

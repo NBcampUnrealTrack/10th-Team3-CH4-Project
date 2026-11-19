@@ -155,6 +155,7 @@ UButton* USOPauseMenuWidget::MakeMenuButton(UVerticalBox* Parent, const FText& L
 	Style.SetNormal(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
 	Style.SetHovered(SOUI::MakeBrush(Fill, SOUI::Accent, 3.f, Radius));
 	Style.SetPressed(SOUI::MakeBrush(PressedFill, SOUI::Accent, 3.f, Radius));
+	SOUI::ApplyButtonSounds(Style);
 	Style.SetDisabled(SOUI::MakeBrush(Fill, SOUI::Ink, 2.f, Radius));
 	Style.SetNormalPadding(FMargin(0.f));
 	Style.SetPressedPadding(FMargin(0.f));

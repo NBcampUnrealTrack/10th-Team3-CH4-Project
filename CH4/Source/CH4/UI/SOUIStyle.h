@@ -11,6 +11,8 @@
 #include "CoreMinimal.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Styling/SlateBrush.h"
+#include "Styling/SlateTypes.h"
+#include "Sound/SoundBase.h"
 
 namespace SOUI
 {
@@ -37,6 +39,32 @@ namespace SOUI
 	inline FSlateBrush MakeBrush(const FLinearColor& Fill, const FLinearColor& Outline, float OutlineWidth, float Radius)
 	{
 		return MakeBrush(Fill, Outline, OutlineWidth, FVector4(Radius, Radius, Radius, Radius));
+	}
+
+	// 버튼에 누름·올림 소리를 넣는다 (/Game/Stick_On/Audio/Game/SW_SOUIClick, SW_SOUIHover. 없으면 무음)
+	inline void ApplyButtonSounds(FButtonStyle& Style)
+	{
+		static TWeakObjectPtr<USoundBase> Click;
+		static TWeakObjectPtr<USoundBase> Hover;
+		static bool bLoaded = false;
+		if (!bLoaded || (!Click.IsValid() && !Hover.IsValid()))
+		{
+			bLoaded = true;
+			Click = LoadObject<USoundBase>(nullptr, TEXT("/Game/Stick_On/Audio/Game/SW_SOUIClick.SW_SOUIClick"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+			Hover = LoadObject<USoundBase>(nullptr, TEXT("/Game/Stick_On/Audio/Game/SW_SOUIHover.SW_SOUIHover"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		}
+		if (Click.IsValid())
+		{
+			FSlateSound Sound;
+			Sound.SetResourceObject(Click.Get());
+			Style.SetPressedSound(Sound);
+		}
+		if (Hover.IsValid())
+		{
+			FSlateSound Sound;
+			Sound.SetResourceObject(Hover.Get());
+			Style.SetHoveredSound(Sound);
+		}
 	}
 
 	// UI 공용 폰트 (지금은 엔진 Roboto Bold, 한글은 대체 글꼴로 그려진다)
