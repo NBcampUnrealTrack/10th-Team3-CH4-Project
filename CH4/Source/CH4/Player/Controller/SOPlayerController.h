@@ -7,6 +7,7 @@
 // [연결된 곳]
 //   - USOHUDWidget          : BeginPlay/ReceivedPlayer에서 생성, 폰이 바뀔 때(SetPawn) BindPawn 호출
 //   - USOPauseMenuWidget    : TogglePauseMenu / OpenPauseMenu / ClosePauseMenu
+//   - USOResultWidget       : 경기 단계가 ClearResult / FailResult 면 띄우고, 다시 도전은 ServerRequestRetry 로 보낸다
 //   - BP_SOPlayerController : HUDWidgetClass, PauseMenuClass, UIMappingContext(IMC_UI), PauseAction(IA_Pause) 지정
 //   - NetworkTestPlayerController : 이 클래스를 상속하므로 같은 UI 동작을 물려받음
 //
@@ -28,6 +29,7 @@ class UInputAction;
 class UInputMappingContext;
 class USOHUDWidget;
 class USOPauseMenuWidget;
+class USOResultWidget;
 
 /**
  * 로컬 플레이어 UI(HUD, 일시정지 메뉴) 생성과 연결 담당.
@@ -79,6 +81,16 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientPlayIntro();
 
+	// 경기 결과 화면(클리어·실패)이 떠 있는지
+	UFUNCTION(BlueprintPure, Category = "SO|UI")
+	bool IsResultScreenOpen() const;
+
+	// 결과 화면의 [다시 도전]: 서버에 재도전 요청 (실패 단계에서만 받아들여진다)
+	UFUNCTION(BlueprintCallable, Category = "SO|UI")
+	void RequestRetry();
+
+	ASOPlayerController();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -106,10 +118,44 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "SO|UI")
 	int32 PauseMenuZOrder = 100;
 
+	// 경기 결과 화면. 기본값은 C++ 기본 레이아웃 (WBP 로 바꿔 끼울 수 있다)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|UI")
+	TSubclassOf<USOResultWidget> ResultScreenClass;
+
+	// 일시정지 메뉴보다 아래 (결과 화면에서도 Esc 메뉴를 열 수 있게)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|UI")
+	int32 ResultScreenZOrder = 90;
+
 private:
 	void EnsureLocalUI();
 	void AddUIMappingContext();
 	void HandlePauseInput();
+
+	// 경기 단계를 보고 결과 화면을 띄우거나 닫는다 (로컬 컨트롤러에서 0.2초마다)
+	void UpdateResultScreen();
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestRetry(int32 MatchId);
+
+	// 결과 화면 그래프용: 경기 중 1초마다 모든 플레이어의 높이를 기록 (각 화면에서 따로)
+	void RecordHeights(const class ASOGameState* State);
+
+	UPROPERTY(Transient)
+	TObjectPtr<USOResultWidget> ResultScreen;
+
+	FTimerHandle ResultCheckTimer;
+
+	struct FHeightTrack
+	{
+		float StartZ = 0.f;
+		float MaxRise = 0.f;
+		// (경기 시간 초, 시작 높이 기준 cm)
+		TArray<FVector2f> Points;
+	};
+	// 입장 순서를 지키려고 배열로 둔다
+	TArray<TPair<TWeakObjectPtr<APlayerState>, FHeightTrack>> HeightTracks;
+	int32 TrackedMatchId = INDEX_NONE;
+	float NextHeightSampleTime = 0.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USOHUDWidget> HUDWidget;
