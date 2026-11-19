@@ -80,6 +80,7 @@ public:
 protected:
 	virtual bool ReadyToStartMatch_Implementation() override;
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
+	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
 	UPROPERTY(EditDefaultsOnly, Category = "Match|Network")
 	bool bRequireClientReadiness = false;
 	virtual void OnMatchStateSet() override;

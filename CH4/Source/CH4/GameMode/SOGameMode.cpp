@@ -137,11 +137,22 @@ void ASOGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
 	}
 	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
 
-	// 진행 중 입장
-	if (GetMatchState() == MatchState::InProgress && NewPlayer)
+	// 진행 중 입장. 죽었다 재접속한 경우 제외
+	const ASOMatchPlayerState* MatchPlayerState = NewPlayer ? NewPlayer->GetPlayerState<ASOMatchPlayerState>() : nullptr;
+	if (GetMatchState() == MatchState::InProgress && MatchPlayerState && !MatchPlayerState->IsDead())
 	{
 		GiveStartingItems(NewPlayer->PlayerState, GetMatchId());
 	}
+}
+
+bool ASOGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
+{
+	const ASOMatchPlayerState* MatchPlayerState = Player ? Player->GetPlayerState<ASOMatchPlayerState>() : nullptr;
+	if (MatchPlayerState && MatchPlayerState->IsDead())
+	{
+		return false;
+	}
+	return Super::PlayerCanRestart_Implementation(Player);
 }
 
 void ASOGameMode::RestartPlayer(AController* NewPlayer)
@@ -542,7 +553,8 @@ void ASOGameMode::DestroyResources()
 	TArray<AActor*> Resources;
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
-		if (It->IsA<ASOMaterial>() || It->IsA<ASOPickupItem>() || It->IsA<ASOBackpack>())
+		// 맵에 놓인 건 남김
+		if (!It->IsNetStartupActor() && (It->IsA<ASOMaterial>() || It->IsA<ASOPickupItem>() || It->IsA<ASOBackpack>()))
 		{
 			Resources.Add(*It);
 		}

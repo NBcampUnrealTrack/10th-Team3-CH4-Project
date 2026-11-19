@@ -233,7 +233,10 @@ void ASOWindDirector::ApplyWind(float DeltaSeconds, const FSOLevelBalanceRow& Ba
 	PushParams.EventIndex = StartedGust;
 	PushParams.DeltaSeconds = DeltaSeconds;
 
-	const float WaterZ = WaterRise ? WaterRise->GetWaterZWithWave() : TNumericLimits<float>::Lowest();
+	auto IsUnderWater = [this](const FVector& Location)
+	{
+		return WaterRise && Location.Z < WaterRise->GetWaterZWithWaveAt(Location);
+	};
 	const FTransform AreaTransform = Area->GetComponentTransform();
 	const FBox LocalArea(-Area->GetUnscaledBoxExtent(), Area->GetUnscaledBoxExtent());
 
@@ -254,7 +257,7 @@ void ASOWindDirector::ApplyWind(float DeltaSeconds, const FSOLevelBalanceRow& Ba
 		}
 		const FVector Location = Pawn->GetActorLocation();
 		const float Scale = GetWindScale(Location.Z);
-		if (Scale <= 0.f || Location.Z < WaterZ || !LocalArea.IsInsideOrOn(AreaTransform.InverseTransformPosition(Location)) || IsSheltered(Location, Pawn))
+		if (Scale <= 0.f || IsUnderWater(Location) || !LocalArea.IsInsideOrOn(AreaTransform.InverseTransformPosition(Location)) || IsSheltered(Location, Pawn))
 		{
 			continue;
 		}
@@ -271,7 +274,7 @@ void ASOWindDirector::ApplyWind(float DeltaSeconds, const FSOLevelBalanceRow& Ba
 	{
 		const FVector Location = Body->GetComponentLocation();
 		const float Scale = GetWindScale(Location.Z);
-		if (Scale <= 0.f || Location.Z < WaterZ || IsSheltered(Location, Body->GetOwner()))
+		if (Scale <= 0.f || IsUnderWater(Location) || IsSheltered(Location, Body->GetOwner()))
 		{
 			continue;
 		}
