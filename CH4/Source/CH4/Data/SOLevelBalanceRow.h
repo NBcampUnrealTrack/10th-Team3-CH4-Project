@@ -13,7 +13,7 @@ struct FSOWindTier
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wind")
 	float StartHeight = 0.f;
 
-	// 기본 바람 배율
+	// 돌풍 배율
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wind")
 	float Scale = 1.f;
 };

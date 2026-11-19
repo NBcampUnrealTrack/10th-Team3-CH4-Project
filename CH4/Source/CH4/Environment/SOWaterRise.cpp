@@ -23,6 +23,12 @@ void ASOWaterRise::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	FloodUpdateTimer += DeltaSeconds;
+	if (FloodUpdateTimer < FloodUpdateInterval)
+	{
+		return;
+	}
+
 	const float Height = GetRiseHeight() + GetSurgeHeightAtTime(GetMatchTime());
 	if (FMath::Abs(Height - FloodHeight) >= FloodUpdateStep || (Height <= 0.f && FloodHeight > 0.f))
 	{
@@ -138,6 +144,7 @@ float ASOWaterRise::CalcRiseHeight(float Time, float StartSpeed, float SpeedStep
 void ASOWaterRise::SetFloodHeight(float Height)
 {
 	FloodHeight = Height;
+	FloodUpdateTimer = 0.f;
 	if (UWaterSubsystem* WaterSubsystem = UWaterSubsystem::GetWaterSubsystem(GetWorld()))
 	{
 		WaterSubsystem->SetOceanFloodHeight(Height);

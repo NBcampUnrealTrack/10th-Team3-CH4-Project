@@ -3,44 +3,20 @@
 #include "Components/PrimitiveComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
-#include "Environment/SOHoldInterface.h"
-#include "Environment/SOJoinableInterface.h"
-#include "Environment/SOPushableInterface.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/RootMotionSource.h"
 #include "GameMode/SOMatchPlayerState.h"
 #include "Player/Character/SOPlayerCharacter.h"
+#include "Player/Component/SOHoldingPipeComponent.h"
 
 bool USOEnvironmentLibrary::IsHoldingFixed(APawn* Pawn)
 {
-	// 파이프는 건물에 고정
-	ASOPlayerCharacter* PlayerCharacter = Cast<ASOPlayerCharacter>(Pawn);
-	if (PlayerCharacter && PlayerCharacter->GetState() == ECurrentPlayerState::HoldingPipe)
-	{
-		return true;
-	}
-
-	if (!Pawn || !Pawn->Implements<USOHoldInterface>())
-	{
-		return false;
-	}
-
-	UPrimitiveComponent* HeldComponent = ISOHoldInterface::Execute_GetHeldComponent(Pawn);
-	if (!HeldComponent)
-	{
-		return false;
-	}
-
-	AActor* HeldActor = HeldComponent->GetOwner();
-	if (HeldActor && HeldActor->Implements<USOJoinableInterface>())
-	{
-		return ISOJoinableInterface::Execute_IsJoined(HeldActor);
-	}
-
-	// 물리 시뮬 안 하는 건 고정 구조물로 봄
-	return !HeldComponent->IsSimulatingPhysics();
+	// 파이프는 건물에 고정. 캐릭터 상태값은 복제가 안 돼서 컴포넌트 값으로 봄
+	const ASOPlayerCharacter* PlayerCharacter = Cast<ASOPlayerCharacter>(Pawn);
+	USOHoldingPipeComponent* HoldingPipe = PlayerCharacter ? PlayerCharacter->GetHoldingPipeComponent() : nullptr;
+	return HoldingPipe && HoldingPipe->GetbHasPipe();
 }
 
 bool USOEnvironmentLibrary::PushPawn(APawn* Pawn, const FSOPushParams& PushParams)
@@ -48,12 +24,6 @@ bool USOEnvironmentLibrary::PushPawn(APawn* Pawn, const FSOPushParams& PushParam
 	if (!Pawn || IsHoldingFixed(Pawn))
 	{
 		return false;
-	}
-
-	if (Pawn->Implements<USOPushableInterface>()
-		&& ISOPushableInterface::Execute_HandlePush(Pawn, PushParams, Cast<UPrimitiveComponent>(Pawn->GetRootComponent())))
-	{
-		return true;
 	}
 
 	ACharacter* Character = Cast<ACharacter>(Pawn);
@@ -108,13 +78,6 @@ bool USOEnvironmentLibrary::PushComponent(UPrimitiveComponent* Component, const 
 	if (!Component || !Component->IsSimulatingPhysics())
 	{
 		return false;
-	}
-
-	AActor* Owner = Component->GetOwner();
-	if (Owner && Owner->Implements<USOPushableInterface>()
-		&& ISOPushableInterface::Execute_HandlePush(Owner, PushParams, Component))
-	{
-		return true;
 	}
 
 	FVector VelocityChange = PushParams.Acceleration * PushParams.DeltaSeconds;
