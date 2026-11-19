@@ -8,6 +8,8 @@
 //   - USOHUDWidget          : BeginPlay/ReceivedPlayer에서 생성, 폰이 바뀔 때(SetPawn) BindPawn 호출
 //   - USOPauseMenuWidget    : TogglePauseMenu / OpenPauseMenu / ClosePauseMenu
 //   - USOResultWidget       : 경기 단계가 ClearResult / FailResult 면 띄우고, 다시 도전은 ServerRequestRetry 로 보낸다
+//   - ASOSpectateCamera     : 경기 중 내가 죽어 있으면 살아 있는 팀원을 3인칭으로 본다 (마우스로 궤도, 클릭으로 다음 사람)
+//   - USOSpectateWidget     : 관전 중 화면 아래 안내 (누구를 보고 있는지)
 //   - BP_SOPlayerController : HUDWidgetClass, PauseMenuClass, UIMappingContext(IMC_UI), PauseAction(IA_Pause) 지정
 //   - NetworkTestPlayerController : 이 클래스를 상속하므로 같은 UI 동작을 물려받음
 //
@@ -22,6 +24,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Components/SlateWrapperTypes.h"
 #include "GameFramework/PlayerController.h"
 #include "SOPlayerController.generated.h"
 
@@ -91,6 +94,12 @@ public:
 
 	ASOPlayerController();
 
+	// 죽은 뒤 살아 있는 팀원을 3인칭으로 보고 있는지
+	UFUNCTION(BlueprintPure, Category = "SO|UI")
+	bool IsSpectating() const { return bSpectating; }
+
+	virtual void PlayerTick(float DeltaTime) override;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -126,7 +135,50 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "SO|UI")
 	int32 ResultScreenZOrder = 90;
 
+	// ── 관전 (죽은 뒤) ──
+	// 시점 돌리기·다음 사람 입력. 캐릭터와 같은 액션의 값을 읽기만 한다 (바인딩하지 않아 살아 있을 때 입력을 가로채지 않는다)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
+	TObjectPtr<UInputAction> SpectateLookAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
+	TObjectPtr<UInputAction> SpectateNextAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
+	TSubclassOf<class USOSpectateWidget> SpectateWidgetClass;
+
+	// 팀원 발밑에서 이만큼 위를 중심으로 돈다 (cm)
+	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
+	float SpectatePivotHeight = 130.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
+	float SpectateArmLength = 380.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
+	float SpectateMinPitch = -70.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "SO|Spectate")
+	float SpectateMaxPitch = 45.f;
+
 private:
+	void UpdateSpectate(float DeltaTime);
+	void StartSpectate();
+	void StopSpectate(bool bRestorePawnInput);
+	// 살아 있는 팀원 중 다음 사람 (Step: +1 다음, 0 지금 사람이 없을 때만 고르기)
+	void PickSpectateTarget(int32 Step);
+	void GetSpectateCandidates(TArray<APawn*>& Out) const;
+
+	bool bSpectating = false;
+	bool bSpectateNextHeld = false;
+	ESlateVisibility SavedHUDVisibility = ESlateVisibility::SelfHitTestInvisible;
+	FRotator SpectateRotation = FRotator::ZeroRotator;
+	TWeakObjectPtr<APawn> SpectateTarget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class ASOSpectateCamera> SpectateCamera;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class USOSpectateWidget> SpectateWidget;
+
 	void EnsureLocalUI();
 	void AddUIMappingContext();
 	void HandlePauseInput();

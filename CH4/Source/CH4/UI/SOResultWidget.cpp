@@ -21,9 +21,9 @@
 #include "Tests/Network/NetworkTestSessionSubsystem.h"
 #include "UI/SOUIStyle.h"
 
-namespace
+namespace SOResultUI
 {
-	UTextBlock* MakeText(UWidgetTree* Tree, const FText& Text, int32 Size, const FLinearColor& Color, ETextJustify::Type Justify = ETextJustify::Center)
+	UTextBlock* ResultText(UWidgetTree* Tree, const FText& Text, int32 Size, const FLinearColor& Color, ETextJustify::Type Justify = ETextJustify::Center)
 	{
 		UTextBlock* Block = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 		Block->SetText(Text);
@@ -34,19 +34,19 @@ namespace
 		return Block;
 	}
 
-	FText FormatTime(float Seconds)
+	FText ResultTime(float Seconds)
 	{
 		const int32 Total = FMath::Max(0, FMath::FloorToInt(Seconds));
 		return FText::FromString(FString::Printf(TEXT("%d:%02d"), Total / 60, Total % 60));
 	}
 
-	FText FormatMeters(float Centimeters)
+	FText ResultMeters(float Centimeters)
 	{
 		return FText::Format(NSLOCTEXT("SOResult", "Meters", "{0}m"), FText::AsNumber(FMath::Max(0, FMath::RoundToInt(Centimeters / 100.f))));
 	}
 
 	// 종이 위 칸 (조금 진한 종이색, 둥근 모서리)
-	UBorder* MakeCell(UWidgetTree* Tree, const FMargin& Padding)
+	UBorder* ResultCell(UWidgetTree* Tree, const FMargin& Padding)
 	{
 		UBorder* Cell = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
 		Cell->SetBrush(SOUI::MakeBrush(SOUI::PaperPressed, SOUI::InkSoft, 1.f, 8.f));
@@ -54,6 +54,7 @@ namespace
 		return Cell;
 	}
 }
+using namespace SOResultUI;
 
 // ── 높이 그래프 ────────────────────────────────────────────────────────────
 
@@ -164,7 +165,7 @@ void USOResultWidget::ShowResult(bool bCleared, float Seconds, const TArray<FSOR
 	}
 	if (Txt_Time)
 	{
-		Txt_Time->SetText(FormatTime(Seconds));
+		Txt_Time->SetText(ResultTime(Seconds));
 	}
 
 	RebuildHeightBoxes(Lines);
@@ -183,7 +184,7 @@ void USOResultWidget::ShowResult(bool bCleared, float Seconds, const TArray<FSOR
 	}
 	if (Txt_GraphMax)
 	{
-		Txt_GraphMax->SetText(FormatMeters(MaxRise));
+		Txt_GraphMax->SetText(ResultMeters(MaxRise));
 	}
 
 	// 재도전은 실패했을 때만 (게임 모드가 실패 단계에서만 받아준다)
@@ -208,7 +209,7 @@ void USOResultWidget::RebuildHeightBoxes(const TArray<FSOResultLine>& Lines)
 		HeightValues.Reset();
 		for (int32 Index = 0; Index < Lines.Num(); ++Index)
 		{
-			UBorder* Cell = MakeCell(WidgetTree, FMargin(10.f, 6.f));
+			UBorder* Cell = ResultCell(WidgetTree, FMargin(10.f, 6.f));
 			if (UHorizontalBoxSlot* CellSlot = Box_Heights->AddChildToHorizontalBox(Cell))
 			{
 				CellSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -217,10 +218,10 @@ void USOResultWidget::RebuildHeightBoxes(const TArray<FSOResultLine>& Lines)
 			UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 			Cell->SetContent(Column);
 
-			UTextBlock* Name = MakeText(WidgetTree, FText::GetEmpty(), 12, SOUI::Ink, ETextJustify::Left);
+			UTextBlock* Name = ResultText(WidgetTree, FText::GetEmpty(), 12, SOUI::Ink, ETextJustify::Left);
 			Name->SetClipping(EWidgetClipping::ClipToBounds);
 			Column->AddChildToVerticalBox(Name);
-			UTextBlock* Value = MakeText(WidgetTree, FText::GetEmpty(), 22, SOUI::Ink, ETextJustify::Left);
+			UTextBlock* Value = ResultText(WidgetTree, FText::GetEmpty(), 22, SOUI::Ink, ETextJustify::Left);
 			Column->AddChildToVerticalBox(Value);
 
 			HeightNames.Add(Name);
@@ -232,7 +233,7 @@ void USOResultWidget::RebuildHeightBoxes(const TArray<FSOResultLine>& Lines)
 	{
 		HeightNames[Index]->SetText(Lines[Index].Name);
 		HeightNames[Index]->SetColorAndOpacity(FSlateColor(Lines[Index].Color));
-		HeightValues[Index]->SetText(FormatMeters(Lines[Index].MaxRise));
+		HeightValues[Index]->SetText(ResultMeters(Lines[Index].MaxRise));
 	}
 }
 
@@ -408,14 +409,14 @@ void USOResultWidget::BuildDefaultLayout()
 		ContentSlot->SetPadding(FMargin(0.f, 40.f, 0.f, 0.f));
 	}
 
-	Txt_Subtitle = MakeText(WidgetTree, FailSubtitle, 13, SOUI::InkSoft);
+	Txt_Subtitle = ResultText(WidgetTree, FailSubtitle, 13, SOUI::InkSoft);
 	if (UVerticalBoxSlot* SubSlot = Content->AddChildToVerticalBox(Txt_Subtitle))
 	{
 		SubSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
 		SubSlot->SetHorizontalAlignment(HAlign_Center);
 	}
 
-	UTextBlock* ReportLabel = MakeText(WidgetTree, NSLOCTEXT("SOResult", "Report", "탈출 기록"), 11, SOUI::InkSoft, ETextJustify::Center);
+	UTextBlock* ReportLabel = ResultText(WidgetTree, NSLOCTEXT("SOResult", "Report", "탈출 기록"), 11, SOUI::InkSoft, ETextJustify::Center);
 	ReportLabel->SetFont(SOUI::MakeFont(11, 300));
 	if (UVerticalBoxSlot* ReportSlot = Content->AddChildToVerticalBox(ReportLabel))
 	{
@@ -430,15 +431,15 @@ void USOResultWidget::BuildDefaultLayout()
 		StatsSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
 	}
 
-	UBorder* TimeCell = MakeCell(WidgetTree, FMargin(12.f, 6.f));
+	UBorder* TimeCell = ResultCell(WidgetTree, FMargin(12.f, 6.f));
 	if (UHorizontalBoxSlot* TimeSlot = StatsRow->AddChildToHorizontalBox(TimeCell))
 	{
 		TimeSlot->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
 	}
 	UVerticalBox* TimeColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	TimeCell->SetContent(TimeColumn);
-	TimeColumn->AddChildToVerticalBox(MakeText(WidgetTree, NSLOCTEXT("SOResult", "TimeLabel", "플레이 시간"), 12, SOUI::InkSoft, ETextJustify::Left));
-	Txt_Time = MakeText(WidgetTree, FText::GetEmpty(), 30, SOUI::Ink, ETextJustify::Left);
+	TimeColumn->AddChildToVerticalBox(ResultText(WidgetTree, NSLOCTEXT("SOResult", "TimeLabel", "플레이 시간"), 12, SOUI::InkSoft, ETextJustify::Left));
+	Txt_Time = ResultText(WidgetTree, FText::GetEmpty(), 30, SOUI::Ink, ETextJustify::Left);
 	TimeColumn->AddChildToVerticalBox(Txt_Time);
 
 	Box_Heights = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Box_Heights"));
@@ -454,14 +455,14 @@ void USOResultWidget::BuildDefaultLayout()
 		HeaderSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 	}
 	if (UHorizontalBoxSlot* LabelSlot = GraphHeader->AddChildToHorizontalBox(
-		MakeText(WidgetTree, NSLOCTEXT("SOResult", "GraphLabel", "오른 높이(m)"), 12, SOUI::InkSoft, ETextJustify::Left)))
+		ResultText(WidgetTree, NSLOCTEXT("SOResult", "GraphLabel", "오른 높이(m)"), 12, SOUI::InkSoft, ETextJustify::Left)))
 	{
 		LabelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	Txt_GraphMax = MakeText(WidgetTree, FText::GetEmpty(), 12, SOUI::InkSoft, ETextJustify::Right);
+	Txt_GraphMax = ResultText(WidgetTree, FText::GetEmpty(), 12, SOUI::InkSoft, ETextJustify::Right);
 	GraphHeader->AddChildToHorizontalBox(Txt_GraphMax);
 
-	UBorder* GraphCell = MakeCell(WidgetTree, FMargin(4.f));
+	UBorder* GraphCell = ResultCell(WidgetTree, FMargin(4.f));
 	GraphCell->SetBrush(SOUI::MakeBrush(FLinearColor::White.CopyWithNewOpacity(0.55f), SOUI::InkSoft, 1.f, 6.f));
 	Content->AddChildToVerticalBox(GraphCell);
 	USizeBox* GraphSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
@@ -481,7 +482,7 @@ void USOResultWidget::BuildDefaultLayout()
 		BannerSlot->SetHorizontalAlignment(HAlign_Center);
 		BannerSlot->SetVerticalAlignment(VAlign_Top);
 	}
-	Txt_Title = MakeText(WidgetTree, FailTitle, 30, SOUI::Paper);
+	Txt_Title = ResultText(WidgetTree, FailTitle, 30, SOUI::Paper);
 	Txt_Title->SetFont(SOUI::MakeFont(30, 80));
 	BannerBorder->SetContent(Txt_Title);
 
@@ -528,7 +529,7 @@ UButton* USOResultWidget::MakeButton(UHorizontalBox* Parent, const FText& Label,
 		ButtonSlot->SetPadding(FMargin(Parent->GetChildrenCount() > 1 ? 8.f : 0.f, 0.f, 0.f, 0.f));
 	}
 
-	OutLabel = MakeText(WidgetTree, Label, 17, TextColor);
+	OutLabel = ResultText(WidgetTree, Label, 17, TextColor);
 	if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(Button->AddChild(OutLabel)))
 	{
 		ContentSlot->SetPadding(FMargin(0.f));

@@ -20,6 +20,14 @@
 #include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
 #include "UI/SOResultWidget.h"
+#include "UI/SOSpectateWidget.h"
+#include "Player/Controller/SOSpectateCamera.h"
+#include "GameMode/SOMatchPlayerState.h"
+#include "EnhancedPlayerInput.h"
+#include "InputAction.h"
+#include "GameFramework/InputSettings.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -56,11 +64,234 @@ namespace
 			}
 		}),
 		ECVF_Cheat);
+
+	// 관전 확인용: 서버(호스트) 플레이어만 죽인다. 다른 사람이 살아 있으면 관전이 시작된다
+	FAutoConsoleCommandWithWorld CmdMatchKillHost(
+		TEXT("so.Match.KillHost"),
+		TEXT("Server cheat. Kill only the host player (others keep playing, the host starts spectating)."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			ASOGameMode* GameMode = World ? World->GetAuthGameMode<ASOGameMode>() : nullptr;
+			const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+			if (GameMode && PC && PC->PlayerState)
+			{
+				GameMode->KillPlayer(PC->PlayerState, GameMode->GetMatchId());
+			}
+		}),
+		ECVF_Cheat);
 }
 
 ASOPlayerController::ASOPlayerController()
 {
 	ResultScreenClass = USOResultWidget::StaticClass();
+	SpectateWidgetClass = USOSpectateWidget::StaticClass();
+
+	// 캐릭터와 같은 시점·행동 액션 (BP 에서 바꿀 수 있다)
+	static ConstructorHelpers::FObjectFinder<UInputAction> LookFinder(TEXT("/Game/Stick_On/Input/InputAction/IA_Look.IA_Look"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> NextFinder(TEXT("/Game/Stick_On/Input/InputAction/IA_Action.IA_Action"));
+	SpectateLookAction = LookFinder.Object;
+	SpectateNextAction = NextFinder.Object;
+}
+
+// ── 관전 ────────────────────────────────────────────────────────────────
+
+void ASOPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime); // 입력 처리가 먼저 끝나야 이번 프레임 마우스 값을 읽을 수 있다
+	UpdateSpectate(DeltaTime);
+}
+
+void ASOPlayerController::UpdateSpectate(float DeltaTime)
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	const ASOGameState* State = GetWorld() ? GetWorld()->GetGameState<ASOGameState>() : nullptr;
+	const ASOMatchPlayerState* Me = GetPlayerState<ASOMatchPlayerState>();
+	const bool bInProgress = State && State->GetMatchPhase() == ESOMatchPhase::InProgress;
+	if (!bInProgress || !Me || !Me->IsDead())
+	{
+		if (bSpectating)
+		{
+			// 경기 중에 되살아났으면 조작을 돌려준다. 경기가 끝났으면 결과 화면·시네마틱이 입력을 맡는다
+			StopSpectate(bInProgress);
+		}
+		return;
+	}
+
+	if (!bSpectating)
+	{
+		StartSpectate();
+	}
+
+	// 일시정지 메뉴를 닫으면 폰 입력이 다시 켜지므로, 죽은 몸이 도구를 쓰거나 돌지 않게 계속 막는다
+	APawn* OwnPawn = GetPawn();
+	if (OwnPawn && OwnPawn->InputEnabled() && !IsPauseMenuOpen())
+	{
+		OwnPawn->DisableInput(this);
+	}
+
+	// 보던 사람이 죽거나 나가면 다음 사람으로
+	const ASOMatchPlayerState* TargetState = SpectateTarget.IsValid() ? SpectateTarget->GetPlayerState<ASOMatchPlayerState>() : nullptr;
+	if (!TargetState || TargetState->IsDead())
+	{
+		PickSpectateTarget(0);
+	}
+
+	// 마우스: 캐릭터 시점과 같은 감도로 궤도를 돈다
+	const UEnhancedPlayerInput* Input = Cast<UEnhancedPlayerInput>(PlayerInput);
+	if (Input && !IsPauseMenuOpen())
+	{
+		if (SpectateLookAction)
+		{
+			const FVector2D Look = Input->GetActionValue(SpectateLookAction).Get<FVector2D>();
+			const bool bLegacyScale = GetDefault<UInputSettings>()->bEnableLegacyInputScales;
+			SpectateRotation.Yaw = FRotator::NormalizeAxis(SpectateRotation.Yaw + Look.X * (bLegacyScale ? 2.5f : 1.f));
+			SpectateRotation.Pitch = FMath::Clamp(SpectateRotation.Pitch + Look.Y * (bLegacyScale ? -2.5f : 1.f), SpectateMinPitch, SpectateMaxPitch);
+		}
+
+		const bool bNext = SpectateNextAction && Input->GetActionValue(SpectateNextAction).Get<bool>();
+		if (bNext && !bSpectateNextHeld)
+		{
+			PickSpectateTarget(1);
+		}
+		bSpectateNextHeld = bNext;
+	}
+
+	if (SpectateCamera && SpectateTarget.IsValid())
+	{
+		const APawn* Target = SpectateTarget.Get();
+		const FVector Feet = Target->GetActorLocation() - FVector(0.f, 0.f, Target->GetDefaultHalfHeight());
+		SpectateCamera->SetActorLocationAndRotation(Feet + FVector(0.f, 0.f, SpectatePivotHeight), SpectateRotation);
+	}
+}
+
+void ASOPlayerController::StartSpectate()
+{
+	if (!SpectateCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = this;
+		Params.ObjectFlags |= RF_Transient;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		SpectateCamera = GetWorld()->SpawnActor<ASOSpectateCamera>(ASOSpectateCamera::StaticClass(), FTransform::Identity, Params);
+	}
+	if (!SpectateCamera)
+	{
+		return;
+	}
+
+	bSpectating = true;
+	bSpectateNextHeld = true; // 죽는 순간 누르고 있던 클릭으로 바로 넘어가지 않게
+	SpectateCamera->GetArm()->TargetArmLength = SpectateArmLength;
+	SpectateRotation = FRotator(-15.f, GetControlRotation().Yaw, 0.f);
+
+	SpectateTarget = nullptr;
+	PickSpectateTarget(0);
+	if (const APawn* Target = SpectateTarget.Get())
+	{
+		const FVector Feet = Target->GetActorLocation() - FVector(0.f, 0.f, Target->GetDefaultHalfHeight());
+		SpectateCamera->SetActorLocationAndRotation(Feet + FVector(0.f, 0.f, SpectatePivotHeight), SpectateRotation);
+	}
+	SetViewTargetWithBlend(SpectateCamera, 0.6f, VTBlend_Cubic);
+
+	if (APawn* OwnPawn = GetPawn())
+	{
+		OwnPawn->DisableInput(this);
+	}
+	if (IsBackpackPanelOpen())
+	{
+		ToggleBackpackPanel();
+	}
+
+	if (HUDWidget)
+	{
+		SavedHUDVisibility = HUDWidget->GetVisibility();
+		HUDWidget->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (!SpectateWidget && SpectateWidgetClass)
+	{
+		SpectateWidget = CreateWidget<USOSpectateWidget>(this, SpectateWidgetClass);
+	}
+	if (SpectateWidget && !SpectateWidget->IsInViewport())
+	{
+		SpectateWidget->AddToViewport(ResultScreenZOrder - 10);
+	}
+	PickSpectateTarget(0); // 이름 표시를 맞춘다
+}
+
+void ASOPlayerController::StopSpectate(bool bRestorePawnInput)
+{
+	bSpectating = false;
+	SpectateTarget = nullptr;
+
+	// 시네마틱이 이미 카메라를 가져갔으면 건드리지 않는다
+	if (SpectateCamera && GetViewTarget() == SpectateCamera)
+	{
+		SetViewTarget(GetPawn());
+	}
+	if (SpectateCamera)
+	{
+		SpectateCamera->Destroy();
+		SpectateCamera = nullptr;
+	}
+
+	if (SpectateWidget)
+	{
+		SpectateWidget->RemoveFromParent();
+	}
+	if (HUDWidget)
+	{
+		HUDWidget->SetVisibility(SavedHUDVisibility);
+	}
+
+	APawn* OwnPawn = GetPawn();
+	if (bRestorePawnInput && OwnPawn && !IsPauseMenuOpen())
+	{
+		OwnPawn->EnableInput(this);
+	}
+}
+
+void ASOPlayerController::GetSpectateCandidates(TArray<APawn*>& Out) const
+{
+	Out.Reset();
+	const AGameStateBase* State = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (!State)
+	{
+		return;
+	}
+	for (APlayerState* Member : State->PlayerArray)
+	{
+		const ASOMatchPlayerState* MatchPlayer = Cast<ASOMatchPlayerState>(Member);
+		APawn* MemberPawn = Member ? Member->GetPawn() : nullptr;
+		if (MatchPlayer && !MatchPlayer->IsDead() && !MatchPlayer->IsOnlyASpectator() && MemberPawn && MemberPawn != GetPawn())
+		{
+			Out.Add(MemberPawn);
+		}
+	}
+}
+
+void ASOPlayerController::PickSpectateTarget(int32 Step)
+{
+	TArray<APawn*> Candidates;
+	GetSpectateCandidates(Candidates);
+	if (Candidates.Num() == 0)
+	{
+		SpectateTarget = nullptr; // 볼 사람이 없으면 카메라는 그 자리에 둔다 (곧 경기가 끝난다)
+		return;
+	}
+
+	const int32 Current = Candidates.IndexOfByKey(SpectateTarget.Get());
+	const int32 Index = Current == INDEX_NONE ? 0 : (Current + Step) % Candidates.Num();
+	SpectateTarget = Candidates[Index];
+
+	if (SpectateWidget)
+	{
+		const APlayerState* TargetState = Candidates[Index]->GetPlayerState();
+		SpectateWidget->SetTargetName(TargetState ? FText::FromString(TargetState->GetPlayerName()) : NSLOCTEXT("SOSpectate", "Teammate", "팀원"));
+	}
 }
 
 void ASOPlayerController::ClientPlayIntro_Implementation()
@@ -87,6 +318,15 @@ void ASOPlayerController::ReceivedPlayer()
 void ASOPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(ResultCheckTimer);
+	if (bSpectating)
+	{
+		StopSpectate(false);
+	}
+	if (SpectateWidget)
+	{
+		SpectateWidget->RemoveFromParent();
+		SpectateWidget = nullptr;
+	}
 	if (ResultScreen)
 	{
 		ResultScreen->RemoveFromParent();
