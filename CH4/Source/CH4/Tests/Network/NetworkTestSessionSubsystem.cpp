@@ -416,7 +416,11 @@ void UNetworkTestSessionSubsystem::OnNetworkFailure(UWorld* World, UNetDriver* D
 {
 	if (World == GetWorld() && Sessions.IsValid())
 	{
-		RecoverFromFailure(TEXT("연결 실패: ") + Error);
+		// 호스트가 나가거나 응답이 끊기면 엔진 오류 문구 대신 알아듣기 쉬운 말로 메뉴에 띄운다
+		const bool bLostHost = Type == ENetworkFailure::ConnectionLost || Type == ENetworkFailure::ConnectionTimeout
+			|| Type == ENetworkFailure::FailureReceived;
+		RecoverFromFailure(bLostHost ? FString(TEXT("방장과 연결이 끊겼어요. 방이 닫혔을 수 있어요."))
+			: TEXT("연결 실패: ") + Error);
 	}
 }
 
