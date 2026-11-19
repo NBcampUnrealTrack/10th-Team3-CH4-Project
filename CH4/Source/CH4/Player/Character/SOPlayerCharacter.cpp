@@ -342,7 +342,7 @@ void ASOPlayerCharacter::HandleMoveInput(const FInputActionValue& InValue)
 			if (!FMath::IsNearlyZero(MovementVetor.X))
 			{
 				SOPS->ChangeDrain(15.0f);
-				AddMovementInput(GetActorUpVector(), MovementVetor.X);
+				AddMovementInput(FVector::UpVector, MovementVetor.X);
 			}
 			if (!HoldingPipeComp->IsPipeInFront() || !SOPS->GetbCanRun())
 			{
