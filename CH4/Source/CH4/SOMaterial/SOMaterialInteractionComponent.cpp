@@ -305,6 +305,26 @@ void USOMaterialInteractionComponent::Server_ReleaseSupport_Implementation()
 	}
 }
 
+void USOMaterialInteractionComponent::DropForWave(ASOMaterial* Material)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !Material)
+	{
+		return;
+	}
+
+	// 받치고 있던 판자: 지지만 풀린다 (고정점이 있으면 그 상태로, 없으면 Free로 떨어진다)
+	if (SupportedMaterial.Get() == Material)
+	{
+		EndSupport();
+	}
+
+	// 들고 있던 판자: 강제로 놓친다 (놓을 자리가 막혔으면 놓기 대기로 들어간다)
+	if (CarriedMaterial.Get() == Material)
+	{
+		ReleaseCarried(true);
+	}
+}
+
 void USOMaterialInteractionComponent::NotifyMaterialJoined(ASOMaterial* Material)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || !Material)
@@ -1064,7 +1084,9 @@ void USOMaterialInteractionComponent::CompleteJoin()
 		[Inventory, SlotIndex]()
 		{
 			return Inventory->ConsumeForJoint(SlotIndex);
-		});
+		},
+		// E 길게 누르는 접합: 부서지지 않는 접합 아이템(못)이면 못, 아니면 본드로 기록
+		ItemData->bUnbreakable ? ESOJointMethod::Nail : ESOJointMethod::Bond);
 
 	if (!bCommitted)
 	{

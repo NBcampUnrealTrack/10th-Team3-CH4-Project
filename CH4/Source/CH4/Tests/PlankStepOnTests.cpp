@@ -17,6 +17,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
+#include "Tests/SOTestWorld.h"
 
 namespace SOPlankStepOn
 {
@@ -46,9 +47,7 @@ namespace SOPlankStepOn
 
 	void StepWorld(UWorld* World, float DeltaSeconds)
 	{
-		// 같은 프레임 번호로는 틱 함수가 다시 돌지 않으므로 엔진 루프처럼 올려 준다
-		++GFrameCounter;
-		World->Tick(LEVELTICK_All, DeltaSeconds);
+		SOTestWorld::Step(World, DeltaSeconds);
 	}
 
 	FResult Run(const FVector& CharacterStart, const FVector& WalkDirection, float WalkSeconds, const FOptions& Options)
@@ -64,15 +63,7 @@ namespace SOPlankStepOn
 			return Result;
 		}
 
-		// CreateWorld 기본값은 물리 시뮬레이션이 꺼져 있다
-		const UWorld::InitializationValues IVS = UWorld::InitializationValues()
-			.CreatePhysicsScene(true).ShouldSimulatePhysics(true).EnableTraceCollision(true);
-		UWorld* World = UWorld::CreateWorld(EWorldType::Game, false, TEXT("PlankStepOnTest"), nullptr, true,
-			ERHIFeatureLevel::Num, &IVS);
-		FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
-		Context.SetCurrentWorld(World);
-		World->InitializeActorsForPlay(FURL());
-		World->GetWorldSettings()->NotifyBeginPlay();
+		UWorld* World = SOTestWorld::Create(TEXT("PlankStepOnTest"));
 
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -89,8 +80,7 @@ namespace SOPlankStepOn
 		ACharacter* Character = World->SpawnActor<ACharacter>(CharacterClass, CharacterStart, WalkDirection.Rotation(), Params);
 		if (!Plank || !Character)
 		{
-			GEngine->DestroyWorldContext(World);
-			World->DestroyWorld(false);
+			SOTestWorld::Destroy(World);
 			return Result;
 		}
 		// 바닥은 BeginPlay 전에 메시를 바꿨으므로 BeginPlay가 아직이면 직접 돌린다
@@ -169,8 +159,7 @@ namespace SOPlankStepOn
 		Result.CharacterTravel = FVector::Dist2D(Character->GetActorLocation(), CharacterBegin);
 		Result.bValid = true;
 
-		GEngine->DestroyWorldContext(World);
-		World->DestroyWorld(false);
+		SOTestWorld::Destroy(World);
 		return Result;
 	}
 }

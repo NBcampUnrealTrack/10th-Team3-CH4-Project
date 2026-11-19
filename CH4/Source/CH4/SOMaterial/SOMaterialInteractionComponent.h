@@ -119,6 +119,9 @@ public:
 	// ASOMaterial::TryCommitFoamJoint가 직접 호출한다
 	void NotifyMaterialJoined(ASOMaterial* Material);
 
+	// (서버) 파도에 맞아 들고 있거나 받치고 있던 판자를 손에서 놓친다
+	void DropForWave(ASOMaterial* Material);
+
 	UFUNCTION(BlueprintPure, Category = "Material")
 	ASOMaterial* GetSupportedMaterial() const { return SupportedMaterial; }
 

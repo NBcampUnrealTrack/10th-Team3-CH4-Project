@@ -1,6 +1,7 @@
 #include "SOMaterial.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/BoxComponent.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -885,7 +886,7 @@ bool ASOMaterial::HasJoinAtEnd(int32 EndIndex) const
 bool ASOMaterial::TryCommitStaticJoint(
 	int32 EndIndex, FName ItemID, float MaxDurability, bool bUnbreakable,
 	UPrimitiveComponent* Surface, const FVector& FacePoint,
-	const FVector& FaceNormal, TFunctionRef<bool()> ConsumeMaterial)
+	const FVector& FaceNormal, TFunctionRef<bool()> ConsumeMaterial, ESOJointMethod Method)
 {
 	// 첫 접합: Free/Supported 상태에서 한쪽 끝을 붙인다 → Cantilever
 	// 두 번째 접합: 이미 한쪽이 붙은(Cantilever) 판자의 반대쪽 끝을 붙인다 → Joined
@@ -902,6 +903,7 @@ bool ASOMaterial::TryCommitStaticJoint(
 	FSOJointRecord Record;
 	Record.EndIndex = EndIndex;
 	Record.ItemID = ItemID;
+	Record.Method = Method;
 	Record.MaxDurability = MaxDurability;
 	Record.Durability = MaxDurability;
 	Record.bUnbreakable = bUnbreakable;
@@ -958,7 +960,7 @@ bool ASOMaterial::CanJoinToSurface(const UPrimitiveComponent* Surface) const
 }
 
 bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector& FoamPoint, const FVector& FaceNormal,
-	FName ItemID, float MaxDurability, bool bUnbreakable, TFunctionRef<bool()> ConsumeMaterial)
+	FName ItemID, float MaxDurability, bool bUnbreakable, TFunctionRef<bool()> ConsumeMaterial, ESOJointMethod Method)
 {
 	if (!HasAuthority() || !CanAcceptJoint() || !CanJoinToSurface(Surface) || FoamPoint.ContainsNaN())
 	{
@@ -990,6 +992,7 @@ bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector
 	FSOJointRecord Record;
 	Record.EndIndex = EndIndex;
 	Record.ItemID = ItemID;
+	Record.Method = Method;
 	Record.MaxDurability = MaxDurability;
 	Record.Durability = MaxDurability;
 	Record.bUnbreakable = bUnbreakable;
@@ -1514,6 +1517,125 @@ void ASOMaterial::CollapseFromStructure()
 void ASOMaterial::RestorePlankCollision()
 {
 	MeshComponent->SetCollisionResponseToChannel(MeshComponent->GetCollisionObjectType(), ECR_Block);
+}
+#pragma endregion
+
+#pragma region Wave
+bool ASOMaterial::RemoveBondJoints()
+{
+	const int32 Removed = Joints.RemoveAll([](const FSOJointRecord& Joint)
+	{
+		return Joint.Method == ESOJointMethod::Bond;
+	});
+	return Removed > 0;
+}
+
+void ASOMaterial::ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const FVector& WaveDirection, float CrestZ)
+{
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+
+	const FTransform AreaTransform = Area ? Area->GetComponentTransform() : FTransform::Identity;
+	const FVector AreaExtent = Area ? Area->GetUnscaledBoxExtent() : FVector::ZeroVector;
+	const FVector Direction = WaveDirection.GetSafeNormal2D();
+
+	// 1) 맞은 판자: 파도 영역에 닿고(경계 구 기준), 아래쪽이 마루 높이 이하
+	TArray<ASOMaterial*> HitPlanks;
+	for (TActorIterator<ASOMaterial> It(World); It; ++It)
+	{
+		ASOMaterial* Plank = *It;
+		if (!IsValid(Plank) || !Plank->HasAuthority())
+		{
+			continue;
+		}
+		const FBoxSphereBounds& Bounds = Plank->MeshComponent->Bounds;
+		if (Bounds.GetBox().Min.Z > CrestZ)
+		{
+			continue;
+		}
+		if (Area)
+		{
+			const FVector Local = AreaTransform.InverseTransformPosition(Bounds.Origin);
+			const FVector Reach = AreaExtent + FVector(Bounds.SphereRadius) / AreaTransform.GetScale3D().GetAbs().ComponentMax(FVector(KINDA_SMALL_NUMBER));
+			if (FMath::Abs(Local.X) > Reach.X || FMath::Abs(Local.Y) > Reach.Y || FMath::Abs(Local.Z) > Reach.Z)
+			{
+				continue;
+			}
+		}
+		HitPlanks.Add(Plank);
+	}
+
+	TArray<ASOMaterial*> Launch;
+	TArray<ASOMaterial*> Released;
+	for (ASOMaterial* Plank : HitPlanks)
+	{
+		// 이미 물리로 움직이던 판자(바닥의 판자, 물리로 끌던 판자)는 파도 디렉터가 이미 밀었다
+		const bool bWasSimulating = Plank->MeshComponent->IsSimulatingPhysics();
+
+		// 2) 손에서 놓친다 (들고 있던 것·받치고 있던 것)
+		const EMaterialState State = Plank->GetState();
+		if (State == EMaterialState::Carried || State == EMaterialState::Supported)
+		{
+			if (ACharacter* Leader = Plank->GetLeader())
+			{
+				if (USOMaterialInteractionComponent* Interaction = Leader->FindComponentByClass<USOMaterialInteractionComponent>())
+				{
+					Interaction->DropForWave(Plank);
+				}
+			}
+		}
+
+		// 3) 고정된 판자: 본드만 풀린다
+		if (Plank->IsDismantleTarget() && Plank->RemoveBondJoints())
+		{
+			if (Plank->Joints.Num() == 0)
+			{
+				Released.Add(Plank);
+			}
+			else
+			{
+				// 못 접합이 남아 있으면 그 수대로 고정 상태 유지. 본드 폼 자국은 지운다
+				USOBondGunComponent::RemoveDepositsOn(World, Plank->MeshComponent);
+				Plank->SetState(Plank->Joints.Num() >= 2 ? EMaterialState::Joined : EMaterialState::Cantilever, nullptr);
+				Plank->PruneNailMarks();
+				Plank->NotifyJointsChanged();
+			}
+		}
+
+		if (!bWasSimulating)
+		{
+			Launch.Add(Plank);
+		}
+	}
+
+	// 접합이 다 풀린 판자는 그 자리에서 물리를 켠다 (서로 맞닿아 있으므로 잠깐 판자끼리 충돌을 끈다)
+	for (ASOMaterial* Plank : Released)
+	{
+		Plank->CollapseFromStructure();
+	}
+
+	// 4) 풀린 판자에 기대던 판자: 끊긴 접합 정리, 벽·바닥까지 이어지지 않으면 연쇄로 떨어진다
+	if (Released.Num() > 0)
+	{
+		RevalidateStructures(World, nullptr);
+	}
+
+	// 5) 새로 물리가 켜진 판자는 파도 방향으로 날아간다
+	int32 Launched = 0;
+	for (ASOMaterial* Plank : Launch)
+	{
+		if (IsValid(Plank) && Plank->MeshComponent->IsSimulatingPhysics())
+		{
+			Plank->MeshComponent->AddImpulse(
+				Direction * Plank->WaveLaunchSpeed + FVector::UpVector * Plank->WaveLaunchUpSpeed, NAME_None, true);
+			++Launched;
+		}
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[PlankWave] crest %.0f: hit %d planks, released %d, launched %d"),
+		CrestZ, HitPlanks.Num(), Released.Num(), Launched);
 }
 #pragma endregion
 
