@@ -74,6 +74,15 @@ ASOPlayerCharacter::ASOPlayerCharacter(const FObjectInitializer& ObjectInitializ
 	BondGunComp = CreateDefaultSubobject<USOBondGunComponent>(TEXT("BondGunComponent"));
 	NailGunComp = CreateDefaultSubobject<USONailGunComponent>(TEXT("NailGunComponent"));
 
+	ShadowMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("ShadowMesh"));
+	ShadowMesh->SetupAttachment(GetMesh());
+	ShadowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ShadowMesh->SetRenderInMainPass(false);   // 화면에는 안 그림
+	ShadowMesh->SetRenderInDepthPass(false);
+	ShadowMesh->CastShadow = true;            // 그림자만 드리움
+	ShadowMesh->bCastDynamicShadow = true;
+	ShadowMesh->SetVisibility(false);
+
 	NormalSpeed = 300.0f;
 	SpeedMulitplier = 1.5f;
 	RunSpeed = NormalSpeed * SpeedMulitplier;
@@ -100,8 +109,13 @@ void ASOPlayerCharacter::BeginPlay()
 	{
 		if (GetMesh())
 		{
-			GetMesh()->HideBoneByName(FName("head_x"), EPhysBodyOp::PBO_None);
-			GetMesh()->bCastHiddenShadow = true;
+			USkeletalMeshComponent* Body = GetMesh();
+			Body->HideBoneByName(FName("head_x"), EPhysBodyOp::PBO_None);
+			Body->SetCastShadow(false);
+
+			ShadowMesh->SetSkeletalMeshAsset(Body->GetSkeletalMeshAsset());
+			ShadowMesh->SetAnimInstanceClass(Body->GetAnimClass());
+			ShadowMesh->SetVisibility(true);
 		}
 	}
 }
