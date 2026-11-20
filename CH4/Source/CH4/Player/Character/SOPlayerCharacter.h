@@ -383,4 +383,7 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void Server_SetAnimHasSomething(ESOHandSlot NewSlot);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mesh")
+	TObjectPtr<USkeletalMeshComponent> ShadowMesh;
 };
