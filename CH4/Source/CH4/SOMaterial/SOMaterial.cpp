@@ -1,6 +1,8 @@
 #include "SOMaterial.h"
 
 #include "Camera/CameraComponent.h"
+#include "Environment/SOEnvironmentLibrary.h"
+#include "Components/BoxComponent.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -146,11 +148,13 @@ void ASOMaterial::BeginPlay()
 		MeshVariant = static_cast<int8>(FMath::RandRange(0, FMath::Min(MeshVariants.Num(), 127) - 1));
 	}
 	ApplyMeshVariant();
+	ApplyPhysicsMass();
 
 	if (HasAuthority())
 	{
 		MeshComponent->SetNotifyRigidBodyCollision(true);
 		MeshComponent->OnComponentHit.AddDynamic(this, &ThisClass::OnMaterialHit);
+		MeshComponent->TransformUpdated.AddUObject(this, &ThisClass::OnMeshTransformUpdated);
 	}
 	else
 	{
@@ -436,6 +440,7 @@ void ASOMaterial::SetStateInternal(EMaterialState NewState, ACharacter* NewLeade
 		LastClearCarryPose.Reset();
 	}
 
+	WakeTick();
 	RepState.State = NewState;
 	RepState.Leader = NewLeader;
 	RepState.GrabLocalPoint = bNeedsLeader ? NextGrabPoint : FVector::ZeroVector;
@@ -944,7 +949,7 @@ bool ASOMaterial::HasJoinAtEnd(int32 EndIndex) const
 bool ASOMaterial::TryCommitStaticJoint(
 	int32 EndIndex, FName ItemID, float MaxDurability, bool bUnbreakable,
 	UPrimitiveComponent* Surface, const FVector& FacePoint,
-	const FVector& FaceNormal, TFunctionRef<bool()> ConsumeMaterial)
+	const FVector& FaceNormal, TFunctionRef<bool()> ConsumeMaterial, ESOJointMethod Method)
 {
 	// 첫 접합: Free/Supported 상태에서 한쪽 끝을 붙인다 → Cantilever
 	// 두 번째 접합: 이미 한쪽이 붙은(Cantilever) 판자의 반대쪽 끝을 붙인다 → Joined
@@ -961,6 +966,7 @@ bool ASOMaterial::TryCommitStaticJoint(
 	FSOJointRecord Record;
 	Record.EndIndex = EndIndex;
 	Record.ItemID = ItemID;
+	Record.Method = Method;
 	Record.MaxDurability = MaxDurability;
 	Record.Durability = MaxDurability;
 	Record.bUnbreakable = bUnbreakable;
@@ -1017,7 +1023,7 @@ bool ASOMaterial::CanJoinToSurface(const UPrimitiveComponent* Surface) const
 }
 
 bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector& FoamPoint, const FVector& FaceNormal,
-	FName ItemID, float MaxDurability, bool bUnbreakable, TFunctionRef<bool()> ConsumeMaterial)
+	FName ItemID, float MaxDurability, bool bUnbreakable, TFunctionRef<bool()> ConsumeMaterial, ESOJointMethod Method)
 {
 	if (!HasAuthority() || !CanAcceptJoint() || !CanJoinToSurface(Surface) || FoamPoint.ContainsNaN())
 	{
@@ -1049,6 +1055,7 @@ bool ASOMaterial::TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector
 	FSOJointRecord Record;
 	Record.EndIndex = EndIndex;
 	Record.ItemID = ItemID;
+	Record.Method = Method;
 	Record.MaxDurability = MaxDurability;
 	Record.Durability = MaxDurability;
 	Record.bUnbreakable = bUnbreakable;
@@ -1157,6 +1164,7 @@ void ASOMaterial::ReleaseFromPose(const FTransform& Transform)
 
 void ASOMaterial::PublishPose(bool bForceUpdate)
 {
+	WakeTick();
 	RepState.Location = GetActorLocation();
 	RepState.Rotation = GetActorQuat();
 	RepState.SampleTime = GetWorld()->GetTimeSeconds();
@@ -1575,6 +1583,127 @@ void ASOMaterial::RestorePlankCollision()
 }
 #pragma endregion
 
+#pragma region Wave
+bool ASOMaterial::RemoveBondJoints()
+{
+	const int32 Removed = Joints.RemoveAll([](const FSOJointRecord& Joint)
+	{
+		return Joint.Method == ESOJointMethod::Bond;
+	});
+	return Removed > 0;
+}
+
+void ASOMaterial::ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const FVector& WaveDirection, float CrestZ, float LaunchRange)
+{
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+
+	const FTransform AreaTransform = Area ? Area->GetComponentTransform() : FTransform::Identity;
+	const FVector AreaExtent = Area ? Area->GetUnscaledBoxExtent() : FVector::ZeroVector;
+	const FVector Direction = WaveDirection.GetSafeNormal2D();
+
+	// 1) 맞은 판자: 파도 영역에 닿고(경계 구 기준), 아래쪽이 마루 높이 이하
+	TArray<ASOMaterial*> HitPlanks;
+	for (TActorIterator<ASOMaterial> It(World); It; ++It)
+	{
+		ASOMaterial* Plank = *It;
+		if (!IsValid(Plank) || !Plank->HasAuthority())
+		{
+			continue;
+		}
+		const FBoxSphereBounds& Bounds = Plank->MeshComponent->Bounds;
+		if (Bounds.GetBox().Min.Z > CrestZ)
+		{
+			continue;
+		}
+		if (Area)
+		{
+			const FVector Local = AreaTransform.InverseTransformPosition(Bounds.Origin);
+			const FVector Reach = AreaExtent + FVector(Bounds.SphereRadius) / AreaTransform.GetScale3D().GetAbs().ComponentMax(FVector(KINDA_SMALL_NUMBER));
+			if (FMath::Abs(Local.X) > Reach.X || FMath::Abs(Local.Y) > Reach.Y || FMath::Abs(Local.Z) > Reach.Z)
+			{
+				continue;
+			}
+		}
+		HitPlanks.Add(Plank);
+	}
+
+	TArray<ASOMaterial*> Launch;
+	TArray<ASOMaterial*> Released;
+	for (ASOMaterial* Plank : HitPlanks)
+	{
+		// 이미 물리로 움직이던 판자(바닥의 판자, 물리로 끌던 판자)는 파도 디렉터가 이미 밀었다
+		const bool bWasSimulating = Plank->MeshComponent->IsSimulatingPhysics();
+
+		// 2) 손에서 놓친다 (들고 있던 것·받치고 있던 것)
+		const EMaterialState State = Plank->GetState();
+		if (State == EMaterialState::Carried || State == EMaterialState::Supported)
+		{
+			if (ACharacter* Leader = Plank->GetLeader())
+			{
+				if (USOMaterialInteractionComponent* Interaction = Leader->FindComponentByClass<USOMaterialInteractionComponent>())
+				{
+					Interaction->DropForWave(Plank);
+				}
+			}
+		}
+
+		// 3) 고정된 판자: 본드만 풀린다
+		if (Plank->IsDismantleTarget() && Plank->RemoveBondJoints())
+		{
+			if (Plank->Joints.Num() == 0)
+			{
+				Released.Add(Plank);
+			}
+			else
+			{
+				// 못 접합이 남아 있으면 그 수대로 고정 상태 유지. 본드 폼 자국은 지운다
+				USOBondGunComponent::RemoveDepositsOn(World, Plank->MeshComponent);
+				Plank->SetState(Plank->Joints.Num() >= 2 ? EMaterialState::Joined : EMaterialState::Cantilever, nullptr);
+				Plank->PruneNailMarks();
+				Plank->NotifyJointsChanged();
+			}
+		}
+
+		if (!bWasSimulating)
+		{
+			Launch.Add(Plank);
+		}
+	}
+
+	// 접합이 다 풀린 판자는 그 자리에서 물리를 켠다 (서로 맞닿아 있으므로 잠깐 판자끼리 충돌을 끈다)
+	for (ASOMaterial* Plank : Released)
+	{
+		Plank->CollapseFromStructure();
+	}
+
+	// 4) 풀린 판자에 기대던 판자: 끊긴 접합 정리, 벽·바닥까지 이어지지 않으면 연쇄로 떨어진다
+	if (Released.Num() > 0)
+	{
+		RevalidateStructures(World, nullptr);
+	}
+
+	// 5) 새로 물리가 켜진 판자는 파도 방향으로 날아간다
+	int32 Launched = 0;
+	for (ASOMaterial* Plank : Launch)
+	{
+		// 멀리 있는 판자는 날리지 않는다 (풀린 판자는 제자리에서 떨어지기만 한다)
+		if (IsValid(Plank) && Plank->MeshComponent->IsSimulatingPhysics()
+			&& USOEnvironmentLibrary::IsNearAlivePlayer(World, Plank->MeshComponent->Bounds.GetBox(), LaunchRange))
+		{
+			Plank->MeshComponent->AddImpulse(
+				Direction * Plank->WaveLaunchSpeed + FVector::UpVector * Plank->WaveLaunchUpSpeed, NAME_None, true);
+			++Launched;
+		}
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[PlankWave] crest %.0f: hit %d planks, released %d, launched %d"),
+		CrestZ, HitPlanks.Num(), Released.Num(), Launched);
+}
+#pragma endregion
+
 void ASOMaterial::OnRep_NailMarks()
 {
 	RefreshNailHeads();
@@ -1651,6 +1780,15 @@ void ASOMaterial::ApplyMeshVariant()
 	}
 }
 
+void ASOMaterial::ApplyPhysicsMass()
+{
+	// 물리는 서버에서만 돈다. 메시를 바꾼 뒤에 넣어야 새 바디에 적용된다
+	if (HasAuthority() && PhysicsMassKg > 0.0f)
+	{
+		MeshComponent->SetMassOverrideInKg(NAME_None, PhysicsMassKg, true);
+	}
+}
+
 void ASOMaterial::OnRep_PieceScale()
 {
 	if (!PieceScale.IsZero())
@@ -1667,6 +1805,7 @@ void ASOMaterial::NotifyJointsChanged()
 
 void ASOMaterial::OnRep_Material()
 {
+	WakeTick();
 	const FTransform NewPose(RepState.Rotation, RepState.Location, GetActorScale3D());
 	const bool bNewState = !bHasClientSample || LastClientRevision != RepState.StateRevision;
 
@@ -1717,6 +1856,7 @@ void ASOMaterial::OnMaterialHit(
 	UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
 	FVector NormalImpulse, const FHitResult& Hit)
 {
+	WakeTick();
 	if (!HasAuthority() || GetState() != EMaterialState::Free || !MeshComponent->IsSimulatingPhysics())
 	{
 		return;
@@ -1782,7 +1922,56 @@ void ASOMaterial::CheckSleepingPawnSupport()
 void ASOMaterial::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	TickPose(DeltaSeconds);
 
+	if (!ShouldKeepTicking())
+	{
+		SetActorTickEnabled(false);
+	}
+}
+
+bool ASOMaterial::ShouldKeepTicking() const
+{
+	if (!HasAuthority())
+	{
+		// 클라이언트: 들고 있는 판자는 미리보기 표시를 매 프레임 갱신, 그 외에는 보간이 남아 있을 때만
+		return GetState() == EMaterialState::Carried || (bHasClientSample && !bClientBlendDone);
+	}
+
+	const bool bPosePublished =
+		RepState.Location.Equals(GetActorLocation(), 0.1) &&
+		RepState.Rotation.Equals(GetActorQuat(), 0.001);
+
+	switch (GetState())
+	{
+	case EMaterialState::Free:
+		// 잠들었고, 잠든 상태를 이미 보냈고, 올라탄 사람을 지켜볼 필요도 없을 때만 쉰다
+		return !bPosePublished || bWatchPawnContact || bWasAwake || MeshComponent->IsAnyRigidBodyAwake();
+	case EMaterialState::Joined:
+	case EMaterialState::Cantilever:
+		return !bPosePublished;
+	default:
+		// 운반, 지지, 놓기 대기는 매 프레임 처리가 필요하다
+		return true;
+	}
+}
+
+void ASOMaterial::WakeTick()
+{
+	if (!IsActorTickEnabled())
+	{
+		SetActorTickEnabled(true);
+	}
+}
+
+void ASOMaterial::OnMeshTransformUpdated(USceneComponent* UpdatedComponent, EUpdateTransformFlags UpdateTransformFlags, ETeleportType Teleport)
+{
+	// 물리로 밀리거나 코드가 옮기면 위치를 다시 보내야 하므로 깨운다 (서버만 바인딩)
+	WakeTick();
+}
+
+void ASOMaterial::TickPose(float DeltaSeconds)
+{
 	if (!HasAuthority())
 	{
 		UpdateClientPose(DeltaSeconds);

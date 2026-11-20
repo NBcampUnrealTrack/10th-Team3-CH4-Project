@@ -102,7 +102,8 @@ bool FSOTraversalUprightTest::RunTest(const FString& Parameters)
 			FMath::IsNearlyEqual(Character->GetActorRotation().Yaw, SurfaceRotation.Yaw, 0.01));
 		if (Distance < 30)
 		{
-			TestTrue(TEXT("Close grab changes facing without teleporting"), Character->GetActorLocation().IsNearlyZero());
+			// 잡을 때 캡슐을 파이프 표면에서 반지름+여유만큼 떼어 두므로(PipeClimb.KeepsGrabPosition) 수평으로만 옮겨지고 높이는 그대로다
+			TestTrue(TEXT("Close grab keeps height (moves only horizontally)"), FMath::IsNearlyZero(Character->GetActorLocation().Z, 0.01));
 		}
 		TestEqual(TEXT("Pipe grab enables climbing movement"), Movement->MovementMode, MOVE_Flying);
 		Character->SetActorRotation(FRotator(-35, 25, 15));

@@ -324,7 +324,8 @@ ESONailShotResult USONailGunComponent::FireOnce(const FVector& Start, const FVec
 		{
 			// 비용은 발사할 때 탄창에서 이미 냈다
 			return true;
-		});
+		},
+		ESOJointMethod::Nail);
 
 	if (!bCommitted)
 	{

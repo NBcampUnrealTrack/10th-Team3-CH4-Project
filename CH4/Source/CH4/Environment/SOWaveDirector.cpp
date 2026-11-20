@@ -243,6 +243,7 @@ void ASOWaveDirector::PushPassedBodies(float MatchTime, const FSOLevelBalanceRow
 	const float CrestZ = GetWaterZAtTime(MatchTime) + BalanceRow.WaveHeight;
 	TArray<UPrimitiveComponent*> Bodies;
 	USOEnvironmentLibrary::GetPhysicsBodies(GetWorld(), SliceCenter, AreaTransform.GetRotation(), SliceExtent, Bodies);
+	USOEnvironmentLibrary::KeepBodiesNearPlayers(GetWorld(), Bodies, USOEnvironmentLibrary::GetHazardBodyRange(BalanceRow.HazardPlankPlayerRange));
 	for (UPrimitiveComponent* Body : Bodies)
 	{
 		if (Body->Bounds.GetBox().Min.Z <= CrestZ)
@@ -250,6 +251,12 @@ void ASOWaveDirector::PushPassedBodies(float MatchTime, const FSOLevelBalanceRow
 			USOEnvironmentLibrary::PushComponent(Body, PushParams);
 		}
 	}
+}
+
+float ASOWaveDirector::GetPlankPlayerRange() const
+{
+	const FSOLevelBalanceRow* BalanceRow = Balance.GetRow<FSOLevelBalanceRow>(TEXT("SOWaveDirector"));
+	return USOEnvironmentLibrary::GetHazardBodyRange(BalanceRow ? BalanceRow->HazardPlankPlayerRange : 0.f);
 }
 
 bool ASOWaveDirector::IsInArea(const FVector& Location) const

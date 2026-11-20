@@ -9,6 +9,14 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/Animation/SOAnimInstance.h"
+#include "DrawDebugHelpers.h"
+#include "HAL/IConsoleManager.h"
+
+// 턱 잡기 판정 상자·선. 평소에는 그리지 않는다 (개발 확인용)
+static TAutoConsoleVariable<bool> CVarDebugParkour(
+	TEXT("so.Debug.Parkour"),
+	false,
+	TEXT("1 = draw the ledge grab sweeps."));
 
 
 USOParkourComponent::USOParkourComponent()
@@ -92,7 +100,11 @@ void USOParkourComponent::GrabTrace()
 	FVector TopBoxExtents = FVector(25.f, 5.f, 1.f);
 	FColor TopDebugColor = bHit ? FColor::Green : FColor::Red;
 	float TopDebugTime = 2.0f;
-	DrawDebugBox(GetWorld(), StartLoc, TopBoxExtents, TraceQuat, TopDebugColor, false, TopDebugTime, 0, 1.0f);
+	const bool bDrawDebug = CVarDebugParkour.GetValueOnGameThread();
+	if (bDrawDebug)
+	{
+		DrawDebugBox(GetWorld(), StartLoc, TopBoxExtents, TraceQuat, TopDebugColor, false, TopDebugTime, 0, 1.0f);
+	}
 	if (bHit && HitResult.Distance > 0.0f)
 	{
 		float GrabZOffset = 10.0f;
@@ -105,11 +117,14 @@ void USOParkourComponent::GrabTrace()
 		bool bWallHit = GetWorld()->SweepSingleByChannel(WallHit, WallStart, WallEnd, TraceQuat, ECC_Visibility, WallBoxShape, Params);
 
 		FColor WallDebugColor = bWallHit ? FColor::Cyan : FColor::Black;
-		// 시작점에 박스 그리기
-		DrawDebugBox(GetWorld(), WallStart, FVector(5.f, 5.f, 5.f), TraceQuat, WallDebugColor, false, 2.0f, 0, 1.0f);
-		// 날아간 궤적 그리기
-		FVector WallLineEnd = bWallHit ? WallHit.Location : WallEnd;
-		DrawDebugLine(GetWorld(), WallStart, WallLineEnd, WallDebugColor, false, 2.0f, 0, 1.0f);
+		if (bDrawDebug)
+		{
+			// 시작점에 박스 그리기
+			DrawDebugBox(GetWorld(), WallStart, FVector(5.f, 5.f, 5.f), TraceQuat, WallDebugColor, false, 2.0f, 0, 1.0f);
+			// 날아간 궤적 그리기
+			const FVector WallLineEnd = bWallHit ? WallHit.Location : WallEnd;
+			DrawDebugLine(GetWorld(), WallStart, WallLineEnd, WallDebugColor, false, 2.0f, 0, 1.0f);
+		}
 
 		if (bWallHit)
 		{

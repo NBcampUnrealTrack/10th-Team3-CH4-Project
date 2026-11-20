@@ -234,6 +234,20 @@ void USOCinematicSubsystem::Stop()
 	SequencePlayer = nullptr;
 	SequenceActor = nullptr;
 	SetLocalPresentationHidden(false, false);
+
+	// 시퀀스는 끝날 때 재생 전 시점으로 되돌리는데, 인트로는 캐릭터가 생기기 전에 시작해서
+	// 컨트롤러 자신(캡슐 가운데, 가슴 높이)으로 돌아간다. 그 경우만 캐릭터 카메라로 되돌린다
+	if (UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			APlayerController* PC = It->Get();
+			if (PC && PC->IsLocalController() && PC->GetPawn() && PC->GetViewTarget() == PC)
+			{
+				PC->SetViewTarget(PC->GetPawn());
+			}
+		}
+	}
 }
 
 void USOCinematicSubsystem::SetLocalPresentationHidden(bool bHidden, bool bHidePawns)

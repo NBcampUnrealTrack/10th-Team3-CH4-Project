@@ -29,6 +29,7 @@
 #include "SOMaterial.generated.h"
 
 class ACharacter;
+class UBoxComponent;
 class UCapsuleComponent;
 class UPackageMap;
 class UPrimitiveComponent;
@@ -94,6 +95,14 @@ struct TStructOpsTypeTraits<FMaterialRepState> : TStructOpsTypeTraitsBase2<FMate
 	enum { WithNetSerializer = true };
 };
 
+// 접합 방식. 파도는 본드 접합만 풀고 못 접합은 남긴다
+UENUM(BlueprintType)
+enum class ESOJointMethod : uint8
+{
+	Bond,
+	Nail
+};
+
 USTRUCT(BlueprintType)
 struct FSOJointRecord
 {
@@ -101,6 +110,9 @@ struct FSOJointRecord
 
 	UPROPERTY(BlueprintReadOnly, Category = "Joint")
 	int32 EndIndex = INDEX_NONE;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Joint")
+	ESOJointMethod Method = ESOJointMethod::Bond;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Joint")
 	FName ItemID = NAME_None;
@@ -184,12 +196,25 @@ public:
 	bool GetEndLocation(int32 EndIndex, FVector& OutLocation) const;
 	bool IsStaticJointFaceInContact(int32 EndIndex, UPrimitiveComponent* Surface,const FVector& FacePoint, const FVector& FaceNormal,double MaxGap) const;
 	bool HasJoinAtEnd(int32 EndIndex) const;
-	bool TryCommitStaticJoint(int32 EndIndex, FName ItemID, float MaxDurability, bool bUnbreakable,UPrimitiveComponent* Surface, const FVector& FacePoint,const FVector& FaceNormal, TFunctionRef<bool()> ConsumeMaterial);
+	bool TryCommitStaticJoint(int32 EndIndex, FName ItemID, float MaxDurability, bool bUnbreakable,UPrimitiveComponent* Surface, const FVector& FacePoint,const FVector& FaceNormal, TFunctionRef<bool()> ConsumeMaterial,
+		ESOJointMethod Method = ESOJointMethod::Bond);
 
 	// 폼(본드건) 접합: 판자 끝이 아니라 폼이 뭉친 임의의 지점에서 판자를 정적 표면에 고정한다.
 	// 접합 기록은 그 지점에서 가까운(아직 안 붙은) 끝 번호로 남긴다. 두 번 붙으면 Joined.
+	// 네일건도 이 함수로 고정한다 (Method = Nail)
 	bool TryCommitFoamJoint(UPrimitiveComponent* Surface, const FVector& FoamPoint, const FVector& FaceNormal,
-		FName ItemID, float MaxDurability, bool bUnbreakable, TFunctionRef<bool()> ConsumeMaterial);
+		FName ItemID, float MaxDurability, bool bUnbreakable, TFunctionRef<bool()> ConsumeMaterial,
+		ESOJointMethod Method = ESOJointMethod::Bond);
+
+	// ── 파도 ──
+	// (서버) 파도가 닿은 판자 처리. 파도 영역 안이고 아래쪽이 마루 높이(CrestZ) 이하인 판자가 대상.
+	//   - 들고 있거나 받치고 있던 판자는 손에서 놓친다
+	//   - 본드 접합은 모두 풀리고 못 접합은 남는다. 접합이 하나도 안 남으면 물리로 떨어진다
+	//   - 새로 물리가 켜진 판자는 파도 방향으로 날아간다
+	//   - 마지막에 구조를 한 번 다시 검사한다 (풀린 판자에 기대던 판자는 연쇄로 떨어짐)
+	// 파도 디렉터의 OnWaveHit 를 USOPlankWaveSubsystem 이 받아 부른다
+	// LaunchRange: 살아 있는 플레이어 누구에게서도 이보다 먼 판자는 날려 보내지 않는다 (놓치기·본드 풀림은 그대로). 0 이하 = 제한 없음
+	static void ApplyWaveHit(UWorld* World, const UBoxComponent* Area, const FVector& WaveDirection, float CrestZ, float LaunchRange = 0.f);
 
 	// 정적 표면이 접합 대상이 될 수 있는지 (Static, 판자 아님, NoJoint 태그 없음, 판자와 충돌)
 	bool CanJoinToSurface(const UPrimitiveComponent* Surface) const;
@@ -256,6 +281,25 @@ private:
 	// 판자 종류(길이) 후보. 서버가 스폰될 때 하나를 골라 MeshComponent에 넣는다. 비어 있으면 MeshComponent 메시 그대로
 	UPROPERTY(EditDefaultsOnly, Category = "Material|Variant")
 	TArray<TObjectPtr<UStaticMesh>> MeshVariants;
+
+	// 물리 질량(kg). 0이면 메시 부피로 자동 계산 (긴 판자 약 16kg, 짧은 판자 약 9kg).
+	// 캐릭터는 밟고 선 물체를 자기 무게(100kg)로 누르는데(CMC StandingDownwardForce), 판자가 가벼우면
+	// 그 힘에 시소처럼 튀어 날아간다. 운반·바람·미끄러짐은 질량과 무관하게 계산하므로 이 값은 캐릭터와의 상호작용에만 영향
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Physics", meta = (ClampMin = "0"))
+	float PhysicsMassKg = 120.0f;
+
+	void ApplyPhysicsMass();
+
+	// 파도에 풀려 물리가 켜진 판자가 받는 속도 (cm/s). 수평은 파도 디렉터가 물리 판자를 미는 속도
+	// (WavePushDistance / WavePushDuration = 100 / 0.25)와 같게 맞춘다
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Wave", meta = (ClampMin = "0"))
+	float WaveLaunchSpeed = 400.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Material|Wave", meta = (ClampMin = "0"))
+	float WaveLaunchUpSpeed = 150.0f;
+
+	// 본드 접합만 지운다. 지운 게 있으면 true
+	bool RemoveBondJoints();
 
 	// 고른 후보 번호 (INDEX_NONE = 아직 안 고름). 위치 복제를 끈 액터라 메시도 번호로 복제한다
 	UPROPERTY(ReplicatedUsing = OnRep_MeshVariant)
@@ -400,6 +444,13 @@ private:
 	void SlideOffPawn(const UCapsuleComponent& Capsule);
 	void CheckSleepingPawnSupport();
 	void UpdateClientPose(float DeltaSeconds);
+	void TickPose(float DeltaSeconds);
+
+	// 가만히 있는 판자(바닥에서 잠든 판자, 고정된 판자, 보간이 끝난 클라이언트 판자)는 Tick을 끈다.
+	// 다시 움직이거나(서버: 위치가 바뀜, 부딪힘) 새 상태를 받으면(클라: OnRep_Material) WakeTick으로 켠다
+	bool ShouldKeepTicking() const;
+	void WakeTick();
+	void OnMeshTransformUpdated(USceneComponent* UpdatedComponent, EUpdateTransformFlags UpdateTransformFlags, ETeleportType Teleport);
 
 	TOptional<FTransform> LastClearCarryPose;
 	TWeakObjectPtr<UCapsuleComponent> LastPawnContact;

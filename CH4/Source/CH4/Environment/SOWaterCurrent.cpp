@@ -122,6 +122,7 @@ void ASOWaterCurrent::UpdateDriftBodies(float DeltaSeconds, float WaterZ, FColli
 
 		TArray<UPrimitiveComponent*> Bodies;
 		USOEnvironmentLibrary::GetPhysicsBodies(GetWorld(), Area->GetComponentLocation(), Area->GetComponentQuat(), Area->GetScaledBoxExtent(), Bodies);
+		USOEnvironmentLibrary::KeepBodiesNearPlayers(GetWorld(), Bodies, USOEnvironmentLibrary::GetHazardBodyRange(BalanceRow.HazardPlankPlayerRange));
 		AreaBodies.Reset(Bodies.Num());
 		AreaBodies.Append(Bodies);
 	}

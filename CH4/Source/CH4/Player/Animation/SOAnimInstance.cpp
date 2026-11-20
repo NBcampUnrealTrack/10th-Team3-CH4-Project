@@ -5,6 +5,7 @@
 
 #include "Player/Character/SOPlayerCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "KismetAnimationLibrary.h"
 #include "Player/Component/SOParkourComponent.h"
 
 void USOAnimInstance::NativeInitializeAnimation()
@@ -36,7 +37,7 @@ void USOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	bShouldMove = ((OwnerCharacterMovementComp->GetCurrentAcceleration().IsNearlyZero()) == false) && (3.0f < GroundSpeed);
 	bIsFalling = OwnerCharacterMovementComp->IsFalling();
 
-	Direction = CalculateDirection(OwnerCharacter->GetVelocity(), OwnerCharacter->GetActorRotation());
+	Direction = UKismetAnimationLibrary::CalculateDirection(OwnerCharacter->GetVelocity(), OwnerCharacter->GetActorRotation());
 
 	//Speed = OwnerCharacter->GetCurrentAnimSpeed();
 

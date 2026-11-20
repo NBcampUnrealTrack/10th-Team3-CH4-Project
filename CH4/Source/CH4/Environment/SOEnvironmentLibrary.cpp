@@ -10,6 +10,14 @@
 #include "GameMode/SOMatchPlayerState.h"
 #include "Player/Character/SOPlayerCharacter.h"
 #include "Player/Component/SOHoldingPipeComponent.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<float> CVarHazardPlankRange(
+	TEXT("so.Hazard.PlankRange"),
+	-1.f,
+	TEXT("Distance (cm) from the nearest alive player within which wind/wave/current push physics bodies. ")
+	TEXT("-1 = use DT_LevelBalance HazardPlankPlayerRange, 0 = no limit (push everything, for A/B perf tests)."),
+	ECVF_Cheat);
 
 bool USOEnvironmentLibrary::IsHoldingFixed(APawn* Pawn)
 {
@@ -136,4 +144,64 @@ void USOEnvironmentLibrary::GetPhysicsBodies(const UWorld* World, const FVector&
 			OutComponents.AddUnique(Component);
 		}
 	}
+}
+
+float USOEnvironmentLibrary::GetHazardBodyRange(float BalanceRange)
+{
+	const float Override = CVarHazardPlankRange.GetValueOnGameThread();
+	return Override >= 0.f ? Override : BalanceRange;
+}
+
+bool USOEnvironmentLibrary::IsNearAlivePlayer(const UWorld* World, const FBox& Bounds, float Range)
+{
+	if (Range <= 0.f)
+	{
+		return true;
+	}
+
+	TArray<APawn*> Pawns;
+	GetAlivePawns(World, Pawns);
+	if (Pawns.Num() == 0)
+	{
+		return true;
+	}
+
+	const float RangeSquared = FMath::Square(Range);
+	for (const APawn* Pawn : Pawns)
+	{
+		if (Bounds.ComputeSquaredDistanceToPoint(Pawn->GetActorLocation()) <= RangeSquared)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void USOEnvironmentLibrary::KeepBodiesNearPlayers(const UWorld* World, TArray<UPrimitiveComponent*>& InOutComponents, float Range)
+{
+	if (Range <= 0.f || InOutComponents.Num() == 0)
+	{
+		return;
+	}
+
+	TArray<APawn*> Pawns;
+	GetAlivePawns(World, Pawns);
+	if (Pawns.Num() == 0)
+	{
+		return;
+	}
+
+	const float RangeSquared = FMath::Square(Range);
+	InOutComponents.RemoveAll([&Pawns, RangeSquared](const UPrimitiveComponent* Component)
+	{
+		const FBox Bounds = Component->Bounds.GetBox();
+		for (const APawn* Pawn : Pawns)
+		{
+			if (Bounds.ComputeSquaredDistanceToPoint(Pawn->GetActorLocation()) <= RangeSquared)
+			{
+				return false;
+			}
+		}
+		return true;
+	});
 }

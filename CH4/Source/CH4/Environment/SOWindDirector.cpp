@@ -269,6 +269,7 @@ void ASOWindDirector::ApplyWind(float DeltaSeconds, const FSOLevelBalanceRow& Ba
 
 	TArray<UPrimitiveComponent*> Bodies;
 	USOEnvironmentLibrary::GetPhysicsBodies(GetWorld(), Area->GetComponentLocation(), Area->GetComponentQuat(), Area->GetScaledBoxExtent(), Bodies);
+	USOEnvironmentLibrary::KeepBodiesNearPlayers(GetWorld(), Bodies, USOEnvironmentLibrary::GetHazardBodyRange(BalanceRow.HazardPlankPlayerRange));
 	for (UPrimitiveComponent* Body : Bodies)
 	{
 		const FVector Location = Body->GetComponentLocation();

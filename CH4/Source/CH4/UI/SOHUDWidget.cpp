@@ -36,6 +36,15 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 
+#include "HAL/IConsoleManager.h"
+
+// 경기를 시작하지 않고 파도/돌풍 경고 칩만 확인할 때 (혼자 PIE)
+static TAutoConsoleVariable<int32> CVarPreviewHazard(
+	TEXT("so.HUD.PreviewHazard"),
+	0,
+	TEXT("Force hazard warning chips on the HUD. 0: off (real events), 1: wave, 2: gust, 3: both."),
+	ECVF_Cheat);
+
 namespace
 {
 	constexpr float DirectorSearchInterval = 1.f;
@@ -1366,8 +1375,10 @@ void USOHUDWidget::UpdateHazards()
 	const ASOWaveDirector* Wave = WaveDirector.Get();
 	const ASOWindDirector* Wind = WindDirector.Get();
 
-	const bool bWave = Wave && Wave->IsWarningActive();
-	const bool bGust = Wind && (Wind->IsWarningActive() || (bGustWarningIncludesActiveGust && Wind->IsGustActive()));
+	// 경기 없이 UI만 볼 때: so.HUD.PreviewHazard (1 파도, 2 돌풍, 3 둘 다)
+	const int32 Preview = CVarPreviewHazard.GetValueOnGameThread();
+	const bool bWave = (Preview & 1) || (Wave && Wave->IsWarningActive());
+	const bool bGust = (Preview & 2) || (Wind && (Wind->IsWarningActive() || (bGustWarningIncludesActiveGust && Wind->IsGustActive())));
 
 	// 경고 칩은 살짝 맥박치듯 커졌다 작아진다
 	if ((bWave || bGust) && HazardWaveChip && HazardWindChip)
