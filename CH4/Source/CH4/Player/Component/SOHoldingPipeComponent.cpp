@@ -98,10 +98,10 @@ void USOHoldingPipeComponent::GrabPipe()
 	{
 		OwnerActor->bUseControllerRotationYaw = false;
 	}
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 }
 
 bool USOHoldingPipeComponent::IsPipeInFront()
@@ -135,10 +135,10 @@ void USOHoldingPipeComponent::ExitPipe()
 	}
 	OwnerActor->LaunchCharacter(OwnerActor->GetActorForwardVector() * 200.0f + FVector(0.0f, 0.0f, 300.f), true, true);
 	CurrentPipe = nullptr;
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 	if (!OwnerActor->HasAuthority())
 	{
 		Server_ExitPipe();
@@ -153,7 +153,8 @@ void USOHoldingPipeComponent::OnRep_GrabPipe()
 	}
 	else
 	{
-		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		//OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		ExitPipe();
 	}
 }
 
@@ -171,10 +172,10 @@ void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 	{
 		OwnerActor->bUseControllerRotationYaw = true;
 	}
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 }
 
 void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, FRotator TargetRot, AActor* GrabbedPipe)
