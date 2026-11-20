@@ -263,10 +263,13 @@ void ASOPlayerCharacter::GetLifetimeReplicatedProps(TArray<class FLifetimeProper
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ASOPlayerCharacter, CurrentAnimSpeed);
+	DOREPLIFETIME_CONDITION(ASOPlayerCharacter, bHasSomething, COND_SkipOwner);
 }
 
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
 {
+	// Controller yaw does not clear pitch/roll left by a traversal or a correction.
+	SetActorRotation(FRotator(0.0f, GetActorRotation().Yaw, 0.0f));
 	Super::Landed(Hit);
 
 	ParkourComp->StopGrabTrace();
@@ -921,6 +924,15 @@ void ASOPlayerCharacter::SelectHandSlot(ESOHandSlot NewSlot)
 	}
 
 	HandSlot = NewSlot;
+	bHasSomething = HandSlot != ESOHandSlot::Empty;
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetHasSomething(bHasSomething);
+	}
+	if (!HasAuthority())
+	{        
+		Server_SetAnimHasSomething(NewSlot);
+	}
 }
 
 void ASOPlayerCharacter::UseHeldItem()
@@ -980,6 +992,34 @@ void ASOPlayerCharacter::ApplySprint(bool Temp)
 	GetCharacterMovement()->MaxWalkSpeed = Temp ? RunSpeed : NormalSpeed;
 }
 
+void ASOPlayerCharacter::OnRep_Something()
+{
+	if (bHasSomething)
+	{
+		if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(GetMesh()->GetAnimInstance()))
+		{
+			AnimInst->SetHasSomething(bHasSomething);
+		}
+	}
+	else
+	{
+		if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(GetMesh()->GetAnimInstance()))
+		{
+			AnimInst->SetHasSomething(bHasSomething);
+		}
+	}
+}
+
+void ASOPlayerCharacter::Server_SetAnimHasSomething_Implementation(ESOHandSlot NewSlot)
+{
+	HandSlot = NewSlot;
+	bHasSomething = HandSlot != ESOHandSlot::Empty;
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetHasSomething(bHasSomething);
+	}
+}
+
 void ASOPlayerCharacter::Server_GetAnimSpeed_Implementation(float Temp)
 {
 	CurrentAnimSpeed = Temp;
@@ -993,4 +1033,3 @@ void ASOPlayerCharacter::Server_SetSprint_Implementation(bool Temp)
 {
 	ApplySprint(Temp);
 }
-

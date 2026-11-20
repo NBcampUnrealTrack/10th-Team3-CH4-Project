@@ -4,16 +4,9 @@
 #include "Player/Component/SOHoldingPipeComponent.h"
 
 #include "Player/Character/SOPlayerCharacter.h"
-#include "Components/CapsuleComponent.h"
-#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Player/Animation/SOAnimInstance.h"
 #include "Net/UnrealNetwork.h"
-
-namespace
-{
-	constexpr float PipeCapsuleClearance = 2.f;
-}
 
 USOHoldingPipeComponent::USOHoldingPipeComponent()
 {
@@ -31,12 +24,6 @@ void USOHoldingPipeComponent::BeginPlay()
 	OwnerActor = Cast<ASOPlayerCharacter>(GetOwner());
 }
 
-void USOHoldingPipeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-	SetPipeMeshOffsetEnabled(false);
-	Super::EndPlay(EndPlayReason);
-}
-
 void USOHoldingPipeComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
@@ -46,16 +33,6 @@ void USOHoldingPipeComponent::GetLifetimeReplicatedProps(TArray<FLifetimePropert
 
 bool USOHoldingPipeComponent::TryGrab()
 {
-	// Triggered input can call this again while the mouse button is held.
-	// Keep the original grab position and do not stop an ongoing climb.
-	if (bHasPipe)
-	{
-		return true;
-	}
-	if (!IsValid(OwnerActor))
-	{
-		return false;
-	}
 	APlayerController* PC = Cast<APlayerController>(OwnerActor->GetController());
 	if (!PC)
 	{
@@ -76,34 +53,41 @@ bool USOHoldingPipeComponent::TryGrab()
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(HitReult, Start, End, ECC_Visibility, Params);
 	DrawDebugLine(GetWorld(), Start, End, bHit ? FColor::Green : FColor::Red, false, 1.f, 0, 2.f);
 
-	AActor* HitPipe = HitReult.GetActor();
-	if (!bHit || !IsValid(HitPipe) || !HitPipe->ActorHasTag(TEXT("Pipe")))
+	if (bHit)
 	{
-		return false;
-	}
+		if (HitReult.GetActor()->ActorHasTag(TEXT("Pipe")))
+		{
+			const FVector FacingDirection = (-HitReult.ImpactNormal).GetSafeNormal2D();
+			if (FacingDirection.IsNearlyZero())
+			{
+				return false;
+			}
 
-	const FVector OutDir = HitReult.ImpactNormal.GetSafeNormal2D();
-	if (OutDir.IsNearlyZero())
-	{
-		return false;
-	}
+			CurrentPipe = HitReult.GetActor();
+			const float DesiredGap = 30.f;
+			FVector Loc = OwnerActor->GetActorLocation();
+			const float CurrentGap = FVector::Dist2D(HitReult.ImpactPoint, Loc);
+			FVector TargetLoc = Loc;
+			// Initialize for both distance branches and never tilt the capsule toward the surface.
+			const FRotator TargetRot = FacingDirection.Rotation();
+			if (DesiredGap < CurrentGap)
+			{
+				TargetLoc = HitReult.ImpactPoint;
+				TargetLoc.Z = Loc.Z;
+			}
+			OwnerActor->SetActorLocationAndRotation(TargetLoc, TargetRot, false);
 
-	// The actor location is the capsule CENTER, not its surface. Snapping it
-	// onto ImpactPoint embeds it in the pipe, so the first movement pushes it out.
-	const float CapsuleGap = OwnerActor->GetCapsuleComponent()->GetScaledCapsuleRadius() + PipeCapsuleClearance;
-	FVector TargetLoc = HitReult.ImpactPoint + OutDir * CapsuleGap;
-	TargetLoc.Z = OwnerActor->GetActorLocation().Z;
-	const FRotator TargetRot(0.f, (-OutDir).Rotation().Yaw, 0.f);
-	OwnerActor->SetActorLocationAndRotation(TargetLoc, TargetRot, true);
-
-	CurrentPipe = HitPipe;
-	bHasPipe = true;
-	GrabPipe();
-	if (!OwnerActor->HasAuthority())
-	{
-		// A sweep can stop short of the requested target. Send the actual grab
-		// transform so the server starts climbing from the same position.
-		Server_GrabPipe(OwnerActor->GetActorLocation(), OwnerActor->GetActorRotation(), HitPipe);
+			bHasPipe =  true;
+			if (OwnerActor->bUseControllerRotationYaw)
+			{
+				OwnerActor->bUseControllerRotationYaw = false;
+			}
+			GrabPipe();
+			if (!OwnerActor->HasAuthority())
+			{
+				Server_GrabPipe(TargetLoc, TargetRot, HitReult.GetActor());
+			}
+		}
 	}
 
 	return bHasPipe;
@@ -111,7 +95,7 @@ bool USOHoldingPipeComponent::TryGrab()
 
 void USOHoldingPipeComponent::GrabPipe()
 {
-	SetPipeMeshOffsetEnabled(true);
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
 
 	MoveComp->StopMovementImmediately();
@@ -122,45 +106,9 @@ void USOHoldingPipeComponent::GrabPipe()
 	{
 		OwnerActor->bUseControllerRotationYaw = false;
 	}
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
-}
-
-void USOHoldingPipeComponent::SetPipeMeshOffsetEnabled(bool bEnabled)
-{
-	if (!IsValid(OwnerActor) || bPipeMeshOffsetApplied == bEnabled)
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
 	{
-		return;
-	}
-	USkeletalMeshComponent* Mesh = OwnerActor->GetMesh();
-	if (!Mesh || !Mesh->GetAttachParent())
-	{
-		return;
-	}
-
-	FVector OffsetDelta = -AppliedPipeMeshOffset;
-	if (bEnabled)
-	{
-		// Keep the collision capsule outside the pipe, but restore the visual
-		// position from before capsule clearance was added to the grab location.
-		const float ForwardDistance = OwnerActor->GetCapsuleComponent()->GetScaledCapsuleRadius()
-			+ PipeCapsuleClearance + PipeGripForwardOffset;
-		AppliedPipeMeshOffset = Mesh->GetAttachParent()->GetComponentTransform().InverseTransformVector(
-			OwnerActor->GetActorForwardVector() * ForwardDistance);
-		OffsetDelta = AppliedPipeMeshOffset;
-	}
-
-	// Preserve any in-progress network smoothing, and move its target too.
-	// Otherwise remote characters are pulled back to the old mesh offset.
-	const FVector NewBaseOffset = OwnerActor->GetBaseTranslationOffset() + OffsetDelta;
-	Mesh->SetRelativeLocation(Mesh->GetRelativeLocation() + OffsetDelta);
-	OwnerActor->CacheInitialMeshOffset(NewBaseOffset, OwnerActor->GetBaseRotationOffset().Rotator());
-	bPipeMeshOffsetApplied = bEnabled;
-	if (!bEnabled)
-	{
-		AppliedPipeMeshOffset = FVector::ZeroVector;
+		AnimInst->SetIsPipeGrab(bHasPipe);
 	}
 }
 
@@ -186,7 +134,7 @@ bool USOHoldingPipeComponent::IsPipeInFront()
 
 void USOHoldingPipeComponent::ExitPipe()
 {
-	SetPipeMeshOffsetEnabled(false);
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	bHasPipe = false;
 	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
 	MoveComp->SetMovementMode(MOVE_Falling);
@@ -196,10 +144,10 @@ void USOHoldingPipeComponent::ExitPipe()
 	}
 	OwnerActor->LaunchCharacter(OwnerActor->GetActorForwardVector() * 200.0f + FVector(0.0f, 0.0f, 300.f), true, true);
 	CurrentPipe = nullptr;
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 	if (!OwnerActor->HasAuthority())
 	{
 		Server_ExitPipe();
@@ -214,14 +162,14 @@ void USOHoldingPipeComponent::OnRep_GrabPipe()
 	}
 	else
 	{
-		SetPipeMeshOffsetEnabled(false);
-		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		//OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		ExitPipe();
 	}
 }
 
 void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 {
-	SetPipeMeshOffsetEnabled(false);
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	bHasPipe = false;
 	CurrentPipe = nullptr;
 
@@ -234,15 +182,15 @@ void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 	{
 		OwnerActor->bUseControllerRotationYaw = true;
 	}
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 }
 
 void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, FRotator TargetRot, AActor* GrabbedPipe)
 {
-	OwnerActor->SetActorLocationAndRotation(TargetLoc, FRotator(0.f, TargetRot.Yaw, 0.f), true);
+	OwnerActor->SetActorLocationAndRotation(TargetLoc, FRotator(0.0f, TargetRot.Yaw, 0.0f), false);
 
 	bHasPipe = true;
 

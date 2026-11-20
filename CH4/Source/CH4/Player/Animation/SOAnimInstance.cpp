@@ -41,6 +41,6 @@ void USOAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	//Speed = OwnerCharacter->GetCurrentAnimSpeed();
 
 	//bIsLedgeGrab = OwnerCharacter->GetParkourComponent()->GetbIsGrabbed();
-	bIsPipeGrab = OwnerCharacter->GetHoldingPipeComponent()->GetbHasPipe();
+	//bIsPipeGrab = OwnerCharacter->GetHoldingPipeComponent()->GetbHasPipe();
 
 }

@@ -25,6 +25,7 @@ USONailGunComponent::USONailGunComponent()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> NailGunMesh(TEXT("/Game/Stick_On/Tools/NailGun/SM_NailGun.SM_NailGun"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	GunMesh = NailGunMesh.Succeeded() ? NailGunMesh.Object : (Cube.Succeeded() ? Cube.Object : nullptr);
+
 }
 
 void USONailGunComponent::BeginPlay()

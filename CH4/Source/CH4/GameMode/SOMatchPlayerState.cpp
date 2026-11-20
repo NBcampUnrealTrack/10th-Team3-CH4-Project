@@ -39,6 +39,27 @@ void ASOMatchPlayerState::AddRescue()
 	NotifyPlayerMatchDataChanged();
 }
 
+void ASOMatchPlayerState::CopyProperties(APlayerState* PlayerState)
+{
+	Super::CopyProperties(PlayerState);
+	if (ASOMatchPlayerState* MatchPlayerState = Cast<ASOMatchPlayerState>(PlayerState))
+	{
+		MatchPlayerState->bIsDead = bIsDead;
+		MatchPlayerState->RescueCount = RescueCount;
+	}
+}
+
+void ASOMatchPlayerState::OverrideWith(APlayerState* PlayerState)
+{
+	Super::OverrideWith(PlayerState);
+	if (const ASOMatchPlayerState* MatchPlayerState = Cast<ASOMatchPlayerState>(PlayerState))
+	{
+		bIsDead = MatchPlayerState->bIsDead;
+		RescueCount = MatchPlayerState->RescueCount;
+		NotifyPlayerMatchDataChanged();
+	}
+}
+
 void ASOMatchPlayerState::Reset()
 {
 	Super::Reset();
