@@ -437,6 +437,7 @@ private:
 	void SetMaterialPose(const FTransform& Transform);
 	bool HasReleaseBlocker(const FTransform& Transform, bool& bNonPawnBlocker) const;
 	bool IsReleasePathClear(const FTransform& From, const FVector& To) const;
+	bool FindDepenetratedReleasePose(const FTransform& Desired, float MaxDistance, FTransform& OutTransform) const;
 	bool FindReleasePose(const FTransform& Desired, bool bForced, FTransform& OutTransform) const;
 	void ReleaseFromPose(const FTransform& Transform);
 	void EnterPendingRelease(const FTransform& Desired);

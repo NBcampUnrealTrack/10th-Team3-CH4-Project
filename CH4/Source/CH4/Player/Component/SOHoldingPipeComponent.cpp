@@ -123,6 +123,7 @@ bool USOHoldingPipeComponent::TryGrab()
 void USOHoldingPipeComponent::GrabPipe()
 {
 	SetPipeMeshOffsetEnabled(true);
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
 
 	MoveComp->StopMovementImmediately();
@@ -201,6 +202,7 @@ bool USOHoldingPipeComponent::IsPipeInFront()
 void USOHoldingPipeComponent::ExitPipe()
 {
 	SetPipeMeshOffsetEnabled(false);
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	bHasPipe = false;
 	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
 	MoveComp->SetMovementMode(MOVE_Falling);
@@ -230,6 +232,7 @@ void USOHoldingPipeComponent::OnRep_GrabPipe()
 	{
 		// 여기서 ExitPipe()를 부르면 이미 내린 쪽에서 한 번 더 튕기고 서버 RPC가 다시 나가므로, 상태와 애니메이션만 맞춘다
 		SetPipeMeshOffsetEnabled(false);
+		OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 		OwnerActor->bUseControllerRotationYaw = true;
 		CurrentPipe = nullptr;
@@ -243,6 +246,7 @@ void USOHoldingPipeComponent::OnRep_GrabPipe()
 void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 {
 	SetPipeMeshOffsetEnabled(false);
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	bHasPipe = false;
 	CurrentPipe = nullptr;
 
@@ -263,7 +267,7 @@ void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 
 void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, FRotator TargetRot, AActor* GrabbedPipe)
 {
-	OwnerActor->SetActorLocationAndRotation(TargetLoc, FRotator(0.f, TargetRot.Yaw, 0.f), true);
+	OwnerActor->SetActorLocationAndRotation(TargetLoc, FRotator(0.0f, TargetRot.Yaw, 0.0f), false);
 
 	bHasPipe = true;
 

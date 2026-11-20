@@ -71,12 +71,13 @@ void ASOWaveDirector::Tick(float DeltaSeconds)
 	}
 
 	const float Interval = BalanceRow->WaveInterval;
+	const float WaveTime = MatchTime - BalanceRow->WaveStartDelay;
 
-	const int32 UpcomingWave = FMath::FloorToInt((MatchTime + BalanceRow->WaveWarningTime) / Interval);
+	const int32 UpcomingWave = FMath::FloorToInt((WaveTime + BalanceRow->WaveWarningTime) / Interval);
 	if (UpcomingWave >= 1 && UpcomingWave > WarnedWave)
 	{
 		WarnedWave = UpcomingWave;
-		const float HitTime = UpcomingWave * Interval;
+		const float HitTime = BalanceRow->WaveStartDelay + UpcomingWave * Interval;
 
 		// 이미 지난 경고는 재생 안 함
 		if (MatchTime < HitTime)
@@ -92,7 +93,7 @@ void ASOWaveDirector::Tick(float DeltaSeconds)
 	}
 
 	// 파도 구역 바다 쪽 끝에 닿은 순간
-	const int32 ReachedWave = FMath::FloorToInt(MatchTime / Interval);
+	const int32 ReachedWave = FMath::FloorToInt(WaveTime / Interval);
 	if (ReachedWave >= 1 && ReachedWave > HitWave)
 	{
 		HitWave = ReachedWave;
@@ -175,7 +176,7 @@ void ASOWaveDirector::PushPassedPawns(float MatchTime, const FSOLevelBalanceRow&
 
 		// 이 자리를 마루가 막 지나간 파도만
 		const float Delay = WaterRise ? WaterRise->GetWaveDelay(FeetLocation) : 0.f;
-		const float LocalTime = MatchTime - Delay;
+		const float LocalTime = MatchTime - BalanceRow.WaveStartDelay - Delay;
 		const int32 WaveIndex = FMath::FloorToInt(LocalTime / BalanceRow.WaveInterval);
 		if (WaveIndex < 1 || LocalTime - WaveIndex * BalanceRow.WaveInterval > BalanceRow.WaveSurgeFallTime)
 		{
@@ -191,7 +192,7 @@ void ASOWaveDirector::PushPassedPawns(float MatchTime, const FSOLevelBalanceRow&
 
 		// 마루보다 위는 영향 없음
 		const float WaveScale = WaterRise ? WaterRise->GetWaveScale(FeetLocation) : 1.f;
-		const float CrestZ = GetWaterZAtTime(WaveIndex * BalanceRow.WaveInterval + Delay) + BalanceRow.WaveHeight * WaveScale;
+		const float CrestZ = GetWaterZAtTime(BalanceRow.WaveStartDelay + WaveIndex * BalanceRow.WaveInterval + Delay) + BalanceRow.WaveHeight * WaveScale;
 		if (FeetLocation.Z > CrestZ)
 		{
 			continue;
@@ -205,7 +206,7 @@ void ASOWaveDirector::PushPassedPawns(float MatchTime, const FSOLevelBalanceRow&
 
 void ASOWaveDirector::PushPassedBodies(float MatchTime, const FSOLevelBalanceRow& BalanceRow)
 {
-	const int32 WaveIndex = FMath::FloorToInt(MatchTime / BalanceRow.WaveInterval);
+	const int32 WaveIndex = FMath::FloorToInt((MatchTime - BalanceRow.WaveStartDelay) / BalanceRow.WaveInterval);
 	if (WaveIndex < 1 || !WaterRise)
 	{
 		return;
@@ -273,7 +274,7 @@ int32 ASOWaveDirector::GetPassingWave(float MatchTime, const FSOLevelBalanceRow&
 {
 	// 바다에 처음 보인 뒤 파도 구역을 다 지날 때까지
 	const float SeaTime = BalanceRow.WaveSeaSpeed > 0.f ? BalanceRow.WaveSeaDistance / BalanceRow.WaveSeaSpeed : 0.f;
-	const int32 WaveIndex = FMath::FloorToInt((MatchTime + SeaTime) / BalanceRow.WaveInterval);
+	const int32 WaveIndex = FMath::FloorToInt((MatchTime - BalanceRow.WaveStartDelay + SeaTime) / BalanceRow.WaveInterval);
 	if (WaveIndex < 1 || !WaterRise)
 	{
 		return 0;
@@ -363,7 +364,7 @@ void ASOWaveDirector::FindImpacts(int32 WaveIndex, const FSOLevelBalanceRow& Bal
 	const FVector Direction = GetWaveDirection();
 	const FVector Side = FVector::CrossProduct(FVector::UpVector, Direction);
 	const FVector Extent = Area->GetUnscaledBoxExtent();
-	const float HitTime = WaveIndex * BalanceRow.WaveInterval;
+	const float HitTime = BalanceRow.WaveStartDelay + WaveIndex * BalanceRow.WaveInterval;
 	const float TraceZ = GetWaterZAtTime(HitTime) + 100.f;
 	const float EndDistance = Extent.X * 2.f;
 	const float Step = 800.f;

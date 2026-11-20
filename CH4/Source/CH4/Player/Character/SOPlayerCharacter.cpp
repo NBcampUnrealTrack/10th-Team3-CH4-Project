@@ -288,6 +288,8 @@ void ASOPlayerCharacter::NotifyControllerChanged()
 
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
 {
+	// Controller yaw does not clear pitch/roll left by a traversal or a correction.
+	SetActorRotation(FRotator(0.0f, GetActorRotation().Yaw, 0.0f));
 	Super::Landed(Hit);
 
 	ParkourComp->StopGrabTrace();
