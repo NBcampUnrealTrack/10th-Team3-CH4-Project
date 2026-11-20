@@ -3,12 +3,17 @@
 #include "Player/Controller/SOPlayerController.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Components/InputComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
+#include "GameMode/SOGameMode.h"
+#include "GameMode/SOGameState.h"
+#include "GameMode/SOMatchPlayerState.h"
+#include "InputCoreTypes.h"
 #include "SOInventory/SOBackpack.h"
 #include "SOInventory/SOInventoryComponent.h"
 #include "InputMappingContext.h"
@@ -80,6 +85,13 @@ void ASOPlayerController::SetupInputComponent()
 {
 	Super::SetupInputComponent();
 
+#if !UE_BUILD_SHIPPING
+	if (InputComponent)
+	{
+		InputComponent->BindKey(EKeys::Z, IE_Pressed, this, &ThisClass::HandleDebugReviveInput);
+	}
+#endif
+
 	if (UEnhancedInputComponent* EIC = Cast<UEnhancedInputComponent>(InputComponent))
 	{
 		if (PauseAction)
@@ -131,6 +143,30 @@ void ASOPlayerController::AddUIMappingContext()
 void ASOPlayerController::HandlePauseInput()
 {
 	TogglePauseMenu();
+}
+
+void ASOPlayerController::HandleDebugReviveInput()
+{
+#if !UE_BUILD_SHIPPING
+	const ASOGameState* State = GetWorld() ? GetWorld()->GetGameState<ASOGameState>() : nullptr;
+	const ASOMatchPlayerState* MatchPlayer = GetPlayerState<ASOMatchPlayerState>();
+	if (IsLocalController() && !IsPauseMenuOpen() && !IsBackpackPanelOpen() && !IsMoveInputIgnored()
+		&& IsValid(GetPawn()) && State && State->GetMatchPhase() == ESOMatchPhase::InProgress
+		&& MatchPlayer && !MatchPlayer->IsDead())
+	{
+		ServerDebugReviveTeammates(State->GetMatchId());
+	}
+#endif
+}
+
+void ASOPlayerController::ServerDebugReviveTeammates_Implementation(int32 MatchId)
+{
+#if !UE_BUILD_SHIPPING
+	if (ASOGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<ASOGameMode>() : nullptr)
+	{
+		Mode->DebugReviveTeammates(this, MatchId);
+	}
+#endif
 }
 
 bool ASOPlayerController::IsPauseMenuOpen() const

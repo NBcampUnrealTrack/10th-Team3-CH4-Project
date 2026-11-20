@@ -116,7 +116,7 @@ struct FSOLevelBalanceRow : public FTableRowBase
 	float WindShelterDistance = 1000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gust")
-	float GustInterval = 45.f;
+	float GustInterval = 180.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gust")
 	float GustWarningTime = 2.f;

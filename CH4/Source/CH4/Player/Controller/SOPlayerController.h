@@ -110,6 +110,11 @@ private:
 	void EnsureLocalUI();
 	void AddUIMappingContext();
 	void HandlePauseInput();
+	void HandleDebugReviveInput();
+
+	// Z: 개발/테스트 빌드에서 살아 있는 팀원 위치로 탈락한 팀원 소생.
+	UFUNCTION(Server, Reliable)
+	void ServerDebugReviveTeammates(int32 MatchId);
 
 	UPROPERTY(Transient)
 	TObjectPtr<USOHUDWidget> HUDWidget;

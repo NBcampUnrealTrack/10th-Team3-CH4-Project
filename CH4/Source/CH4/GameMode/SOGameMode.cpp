@@ -303,6 +303,78 @@ bool ASOGameMode::KillPlayer(APlayerState* PlayerState, int32 MatchId)
 	return true;
 }
 
+int32 ASOGameMode::DebugReviveTeammates(APlayerController* Requester, int32 MatchId)
+{
+#if !UE_BUILD_SHIPPING
+	const ASOGameState* State = GetSOGameState();
+	const ASOMatchPlayerState* Rescuer = IsValid(Requester) ? Requester->GetPlayerState<ASOMatchPlayerState>() : nullptr;
+	const APawn* RescuerPawn = IsValid(Requester) ? Requester->GetPawn() : nullptr;
+	if (!HasAuthority() || !State || GetMatchState() != MatchState::InProgress
+		|| !IsCurrentMatch(MatchId, TEXT("DebugReviveTeammates"))
+		|| !IsValid(Rescuer) || Rescuer->IsDead() || Rescuer->IsOnlyASpectator() || Rescuer->IsInactive()
+		|| !State->PlayerArray.Contains(Rescuer) || !IsValid(RescuerPawn)
+		|| RescuerPawn->GetController() != Requester || RescuerPawn->GetPlayerState() != Rescuer)
+	{
+		return 0;
+	}
+
+	// 현재 협동 경기의 모든 참가자가 같은 팀이다. 클라이언트가 좌표나 소생 대상을 정하지 않는다.
+	const FVector ReviveLocation = RescuerPawn->GetActorLocation();
+	const FRotator ReviveRotation(0.f, RescuerPawn->GetActorRotation().Yaw, 0.f);
+	int32 RevivedCount = 0;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* Teammate = It->Get();
+		ASOMatchPlayerState* Player = IsValid(Teammate) ? Teammate->GetPlayerState<ASOMatchPlayerState>() : nullptr;
+		if (Teammate == Requester || !IsValid(Player) || !Player->IsDead()
+			|| Player->IsOnlyASpectator() || Player->IsInactive() || !State->PlayerArray.Contains(Player))
+		{
+			continue;
+		}
+
+		APawn* Pawn = Teammate->GetPawn();
+		if (IsValid(Pawn))
+		{
+			// 기존 폰/인벤토리는 유지하고, 캡슐이 겹치면 엔진이 바로 옆 빈 위치로 보정한다.
+			if (!Pawn->TeleportTo(ReviveLocation, ReviveRotation))
+			{
+				UE_LOG(LogSOMatch, Log, TEXT("DEBUG_REVIVE No room near %s for %s"), *Rescuer->GetPlayerName(), *Player->GetPlayerName());
+				continue;
+			}
+		}
+		else
+		{
+			// 맵 밖 추락 등으로 폰까지 제거된 경우에도 같은 위치에서 다시 생성한다.
+			Pawn = SpawnDefaultPawnAtTransform(Teammate, FTransform(ReviveRotation, ReviveLocation));
+			if (!IsValid(Pawn))
+			{
+				continue;
+			}
+			Teammate->Possess(Pawn);
+		}
+
+		Player->SetDead(false);
+		Pawn->Restart();
+		if (ACharacter* Character = Cast<ACharacter>(Pawn))
+		{
+			UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+			Movement->ClearAccumulatedForces();
+			Movement->ForceClientAdjustment();
+		}
+		// 소유 클라이언트의 멈춘 이동과 예측 데이터도 초기화한다.
+		Teammate->ClientSetLocation(Pawn->GetActorLocation(), ReviveRotation);
+		Teammate->ClientRestart(Pawn);
+		Pawn->ForceNetUpdate();
+		++RevivedCount;
+		UE_LOG(LogSOMatch, Log, TEXT("DEBUG_REVIVE Player=%s Rescuer=%s Match=%d Location=%s"),
+			*Player->GetPlayerName(), *Rescuer->GetPlayerName(), MatchId, *Pawn->GetActorLocation().ToString());
+	}
+	return RevivedCount;
+#else
+	return 0;
+#endif
+}
+
 void ASOGameMode::FailMatch(int32 MatchId)
 {
 	SetMatchState(SOMatchState::FailResult);

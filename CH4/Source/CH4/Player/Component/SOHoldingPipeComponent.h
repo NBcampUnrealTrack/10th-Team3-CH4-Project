@@ -40,12 +40,21 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_GrabPipe, BlueprintReadOnly)
 	uint8 bHasPipe : 1;
 
+	// Extra visual adjustment after compensating for the capsule's pipe clearance.
+	// Positive values move the hands closer to the pipe; negative values move them back.
+	UPROPERTY(EditAnywhere, Category = "Pipe Climbing", meta = (Units = "cm"))
+	float PipeGripForwardOffset = 0.f;
+
 private:
 	UPROPERTY()
 	class ASOPlayerCharacter* OwnerActor;
 
 	UPROPERTY()
 	TObjectPtr<AActor> CurrentPipe;
+
+	void SetPipeMeshOffsetEnabled(bool bEnabled);
+	FVector AppliedPipeMeshOffset = FVector::ZeroVector;
+	bool bPipeMeshOffsetApplied = false;
 	
 protected:
 	UFUNCTION()
