@@ -266,6 +266,26 @@ void ASOPlayerCharacter::GetLifetimeReplicatedProps(TArray<class FLifetimeProper
 	DOREPLIFETIME_CONDITION(ASOPlayerCharacter, bHasSomething, COND_SkipOwner);
 }
 
+void ASOPlayerCharacter::NotifyControllerChanged()
+{
+	Super::NotifyControllerChanged();
+
+	USkeletalMeshComponent* CharMesh = GetMesh();
+	if (!CharMesh || FirstPersonHiddenBone.IsNone() || CharMesh->GetBoneIndex(FirstPersonHiddenBone) == INDEX_NONE)
+	{
+		return;
+	}
+	// 그리기만 숨기고 뼈 위치는 그대로라 머리 소켓에 붙은 카메라는 영향을 받지 않는다
+	if (IsLocallyControlled())
+	{
+		CharMesh->HideBoneByName(FirstPersonHiddenBone, PBO_None);
+	}
+	else if (CharMesh->IsBoneHiddenByName(FirstPersonHiddenBone))
+	{
+		CharMesh->UnHideBoneByName(FirstPersonHiddenBone);
+	}
+}
+
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);

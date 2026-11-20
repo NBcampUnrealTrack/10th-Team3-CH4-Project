@@ -139,6 +139,13 @@ protected:
 
 	virtual void Landed(const FHitResult& Hit) override;
 
+	// 내가 조종하는 캐릭터면 내 화면에서만 머리를 숨긴다 (아래를 볼 때 머리·모자 안쪽이 화면을 가리지 않게)
+	virtual void NotifyControllerChanged() override;
+
+	// 1인칭 카메라가 머리 뼈에 붙어 있어서, 조종하는 사람 화면에서만 숨길 뼈 (자식 뼈도 같이 숨는다)
+	UPROPERTY(EditDefaultsOnly, Category = "Camera")
+	FName FirstPersonHiddenBone = TEXT("head_x");
+
 public:
 	USOParkourComponent* GetParkourComponent() const { return ParkourComp;}
 
