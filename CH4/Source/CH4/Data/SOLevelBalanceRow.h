@@ -64,6 +64,22 @@ struct FSOLevelBalanceRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wave")
 	float WaveSurgeFallTime = 2.5f;
 
+	// 시가지에서 파도 마루 속도 (cm/s)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wave")
+	float WaveSpeed = 800.f;
+
+	// 먼바다에서 파도 마루 속도 (cm/s). 깊을수록 빠름
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wave")
+	float WaveSeaSpeed = 1200.f;
+
+	// 파도가 처음 보이는 거리 (cm). 파도 구역 바다 쪽 끝 기준
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wave")
+	float WaveSeaDistance = 30000.f;
+
+	// 처음 보일 때 높이 비율. 얕아질수록 높아짐
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wave")
+	float WaveSeaHeightRatio = 0.4f;
+
 	// 물살 속도 (cm/s)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Current")
 	float CurrentSpeed = 40.f;
