@@ -133,7 +133,7 @@ protected:
 	// SM_NailGun 기준: 총구가 +Y라 -90도 돌리고, 원본이 커서(길이 453) 약 30cm로 0.066, 손잡이가 GrabPoint 앞 오른쪽에 오게 둔다.
 	// [임시] 본드건과 같이, 총 드는 애니메이션이 들어오면 손 소켓 기준으로 다시 맞춘다
 	UPROPERTY(EditDefaultsOnly, Category = "NailGun|Visual")
-	FTransform GunRelativeTransform = FTransform(FRotator(0.0, -90.0, 0.0), FVector(44.2, 18.0, -21.5), FVector(0.066));
+	FTransform GunRelativeTransform = FTransform(FRotator(0.0, 90.0, 0.0), FVector(0.0,0.0,-8.0), FVector(0.066));
 
 	// 발사선(디버그 선)을 그릴지. 박힌 못은 판자의 못 머리(ASOMaterial::AddNailMark)로 표시된다
 	UPROPERTY(EditDefaultsOnly, Category = "NailGun|Visual")

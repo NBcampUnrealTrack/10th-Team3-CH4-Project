@@ -20,6 +20,7 @@
 #include "SOMaterial/SOMaterial.h"
 #include "SOMaterial/SOMaterialInteractionComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Player/Character/SOPlayerCharacter.h"
 
 USOBondGunComponent::USOBondGunComponent()
 {
@@ -95,6 +96,7 @@ void USOBondGunComponent::RequestSetEquipped(bool bNewEquipped)
 	const ACharacter* Me = GetOwnerCharacter();
 	if (Me && Me->IsLocallyControlled())
 	{
+
 		Server_SetEquipped(bNewEquipped);
 	}
 }
@@ -240,7 +242,6 @@ void USOBondGunComponent::RefreshGunVisual()
 			GunMeshComponent->SetupAttachment(Me->GetRootComponent());
 		}
 
-		GunMeshComponent->SetRelativeTransform(GunRelativeTransform);
 		GunMeshComponent->RegisterComponent();
 	}
 

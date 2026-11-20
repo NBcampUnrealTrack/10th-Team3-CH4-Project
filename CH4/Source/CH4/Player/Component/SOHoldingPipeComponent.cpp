@@ -133,10 +133,10 @@ void USOHoldingPipeComponent::GrabPipe()
 	{
 		OwnerActor->bUseControllerRotationYaw = false;
 	}
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 }
 
 void USOHoldingPipeComponent::SetPipeMeshOffsetEnabled(bool bEnabled)
@@ -210,10 +210,10 @@ void USOHoldingPipeComponent::ExitPipe()
 	}
 	OwnerActor->LaunchCharacter(OwnerActor->GetActorForwardVector() * 200.0f + FVector(0.0f, 0.0f, 300.f), true, true);
 	CurrentPipe = nullptr;
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 	if (!OwnerActor->HasAuthority())
 	{
 		Server_ExitPipe();
@@ -228,8 +228,15 @@ void USOHoldingPipeComponent::OnRep_GrabPipe()
 	}
 	else
 	{
+		// 여기서 ExitPipe()를 부르면 이미 내린 쪽에서 한 번 더 튕기고 서버 RPC가 다시 나가므로, 상태와 애니메이션만 맞춘다
 		SetPipeMeshOffsetEnabled(false);
 		OwnerActor->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+		OwnerActor->bUseControllerRotationYaw = true;
+		CurrentPipe = nullptr;
+		if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+		{
+			AnimInst->SetIsPipeGrab(false);
+		}
 	}
 }
 
@@ -248,10 +255,10 @@ void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 	{
 		OwnerActor->bUseControllerRotationYaw = true;
 	}
-	//if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
-	//{
-	//	AnimInst->SetIsPipeGrab(bHasPipe);
-	//}
+	if (USOAnimInstance* AnimInst = Cast<USOAnimInstance>(OwnerActor->GetMesh()->GetAnimInstance()))
+	{
+		AnimInst->SetIsPipeGrab(bHasPipe);
+	}
 }
 
 void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, FRotator TargetRot, AActor* GrabbedPipe)
