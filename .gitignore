@@ -5,6 +5,7 @@ Intermediate/
 Saved/
 
 *.sln
+*.slnx
 *.suo
 *.xcodeproj
 *.xcworkspace
@@ -22,3 +23,7 @@ Saved/
 # Visual Studio cache
 .vs/
 *.ipch
+
+# Local agent instructions and documentation
+AGENTS.md
+docs/

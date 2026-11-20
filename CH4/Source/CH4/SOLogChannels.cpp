@@ -1,0 +1,5 @@
+#include "SOLogChannels.h"
+
+DEFINE_LOG_CATEGORY(LogSOMatch);
+DEFINE_LOG_CATEGORY(LogSOEnvironment);
+DEFINE_LOG_CATEGORY(LogSOLevel);
