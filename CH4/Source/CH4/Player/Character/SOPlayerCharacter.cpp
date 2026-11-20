@@ -268,6 +268,8 @@ void ASOPlayerCharacter::GetLifetimeReplicatedProps(TArray<class FLifetimeProper
 
 void ASOPlayerCharacter::Landed(const FHitResult& Hit)
 {
+	// Controller yaw does not clear pitch/roll left by a traversal or a correction.
+	SetActorRotation(FRotator(0.0f, GetActorRotation().Yaw, 0.0f));
 	Super::Landed(Hit);
 
 	ParkourComp->StopGrabTrace();
@@ -343,7 +345,7 @@ void ASOPlayerCharacter::HandleMoveInput(const FInputActionValue& InValue)
 			if (!FMath::IsNearlyZero(MovementVetor.X))
 			{
 				SOPS->ChangeDrain(15.0f);
-				AddMovementInput(GetActorUpVector(), MovementVetor.X);
+				AddMovementInput(FVector::UpVector, MovementVetor.X);
 			}
 			if (!HoldingPipeComp->IsPipeInFront() || !SOPS->GetbCanRun())
 			{

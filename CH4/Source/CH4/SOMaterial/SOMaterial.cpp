@@ -430,7 +430,11 @@ void ASOMaterial::SetStateInternal(EMaterialState NewState, ACharacter* NewLeade
 	MeshComponent->SetSimulatePhysics(bPhysicsCarryNext);
 	bWatchPawnContact = false;
 	LastPawnContact.Reset();
-	LastClearCarryPose.Reset();
+	// Supporting freezes the same board in place. Retain its verified release fallback.
+	if (NewState != EMaterialState::Supported)
+	{
+		LastClearCarryPose.Reset();
+	}
 
 	RepState.State = NewState;
 	RepState.Leader = NewLeader;
@@ -527,6 +531,60 @@ bool ASOMaterial::IsReleasePathClear(const FTransform& From, const FVector& To) 
 		From.GetRotation(), Params);
 }
 
+bool ASOMaterial::FindDepenetratedReleasePose(
+	const FTransform& Desired, float MaxDistance, FTransform& OutTransform) const
+{
+	// Physics contact can leave a small penetration when support freezes a dragged board.
+	// Use the actual collision shapes and their minimum separation normals, not a guessed
+	// offset that might put the board on the other side of a thin wall.
+	constexpr int32 MaxIterations = 8;
+	constexpr double ContactPadding = 0.5;
+	FTransform Candidate = Desired;
+	FComponentQueryParams Params(SCENE_QUERY_STAT(MaterialReleaseDepenetration), this);
+	Params.bFindInitialOverlaps = true;
+
+	for (int32 Iteration = 0; Iteration < MaxIterations; ++Iteration)
+	{
+		TArray<FHitResult> Contacts;
+		const FVector Start = Candidate.GetLocation();
+		GetWorld()->ComponentSweepMulti(Contacts, MeshComponent, Start, Start, Candidate.GetRotation(), Params);
+		FVector Adjustment = FVector::ZeroVector;
+		for (const FHitResult& Hit : Contacts)
+		{
+			if (Hit.bBlockingHit && Hit.bStartPenetrating && !Hit.Normal.IsNearlyZero())
+			{
+				const double Separation = FMath::Max(0.0f, Hit.PenetrationDepth) + ContactPadding;
+				Adjustment += Hit.Normal * FMath::Max(0.0, Separation - FVector::DotProduct(Adjustment, Hit.Normal));
+			}
+		}
+		const FVector End = Start + Adjustment;
+		if (Adjustment.IsNearlyZero() || Adjustment.ContainsNaN()
+			|| FVector::DistSquared(End, Desired.GetLocation()) > FMath::Square(MaxDistance))
+		{
+			return false;
+		}
+
+		// Initial contacts may be exited, but must not hide a second obstacle along the move.
+		TArray<FHitResult> PathHits;
+		GetWorld()->ComponentSweepMulti(PathHits, MeshComponent, Start, End, Candidate.GetRotation(), Params);
+		for (const FHitResult& Hit : PathHits)
+		{
+			if (Hit.bBlockingHit && (!Hit.bStartPenetrating || FVector::DotProduct(Adjustment, Hit.Normal) < -UE_KINDA_SMALL_NUMBER))
+			{
+				return false;
+			}
+		}
+		Candidate.SetLocation(End);
+		bool bNonPawnBlocker = false;
+		if (!HasReleaseBlocker(Candidate, bNonPawnBlocker))
+		{
+			OutTransform = Candidate;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool ASOMaterial::FindReleasePose(
 	const FTransform& Desired, bool bForced, FTransform& OutTransform) const
 {
@@ -538,6 +596,10 @@ bool ASOMaterial::FindReleasePose(
 	}
 
 	const float MaxDistance = bForced ? ForcedReleaseDistance : NormalReleaseDistance;
+	if (bNonPawnBlocker && FindDepenetratedReleasePose(Desired, MaxDistance, OutTransform))
+	{
+		return true;
+	}
 	if (!bNonPawnBlocker)
 	{
 		// The only initial blockers are pawns. Never move the board through geometry.

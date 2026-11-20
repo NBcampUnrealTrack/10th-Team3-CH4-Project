@@ -36,6 +36,9 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Match")
 	bool KillPlayer(APlayerState* PlayerState, int32 MatchId);
 
+	// 디버그 Z 입력. 서버가 요청자의 생존 여부와 위치를 확인한다. Shipping에서는 비활성.
+	int32 DebugReviveTeammates(APlayerController* Requester, int32 MatchId);
+
 	// 조명탄 상호작용에서 호출
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Match")
 	bool TryClearMatch(APawn* Activator, int32 MatchId);

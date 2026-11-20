@@ -34,6 +34,10 @@ void USOHoldingPipeComponent::GetLifetimeReplicatedProps(TArray<FLifetimePropert
 bool USOHoldingPipeComponent::TryGrab()
 {
 	APlayerController* PC = Cast<APlayerController>(OwnerActor->GetController());
+	if (!PC)
+	{
+		return false;
+	}
 	FVector ViewLoc;
 	FRotator ViewRot;
 	PC->GetPlayerViewPoint(ViewLoc, ViewRot); 
@@ -53,22 +57,25 @@ bool USOHoldingPipeComponent::TryGrab()
 	{
 		if (HitReult.GetActor()->ActorHasTag(TEXT("Pipe")))
 		{
+			const FVector FacingDirection = (-HitReult.ImpactNormal).GetSafeNormal2D();
+			if (FacingDirection.IsNearlyZero())
+			{
+				return false;
+			}
+
 			CurrentPipe = HitReult.GetActor();
 			const float DesiredGap = 30.f;
 			FVector Loc = OwnerActor->GetActorLocation();
 			const float CurrentGap = FVector::Dist2D(HitReult.ImpactPoint, Loc);
 			FVector TargetLoc = Loc;
-			FRotator TargetRot;
+			// Initialize for both distance branches and never tilt the capsule toward the surface.
+			const FRotator TargetRot = FacingDirection.Rotation();
 			if (DesiredGap < CurrentGap)
 			{
-				const FVector OutDir = HitReult.ImpactNormal.GetSafeNormal2D();
 				TargetLoc = HitReult.ImpactPoint;
 				TargetLoc.Z = Loc.Z;
-				
-				TargetRot = (-HitReult.ImpactNormal).Rotation();
-
-				OwnerActor->SetActorLocationAndRotation(TargetLoc, TargetRot, false);
 			}
+			OwnerActor->SetActorLocationAndRotation(TargetLoc, TargetRot, false);
 
 			bHasPipe =  true;
 			if (OwnerActor->bUseControllerRotationYaw)
@@ -88,6 +95,7 @@ bool USOHoldingPipeComponent::TryGrab()
 
 void USOHoldingPipeComponent::GrabPipe()
 {
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
 
 	MoveComp->StopMovementImmediately();
@@ -126,6 +134,7 @@ bool USOHoldingPipeComponent::IsPipeInFront()
 
 void USOHoldingPipeComponent::ExitPipe()
 {
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	bHasPipe = false;
 	UCharacterMovementComponent* MoveComp = OwnerActor->GetCharacterMovement();
 	MoveComp->SetMovementMode(MOVE_Falling);
@@ -160,6 +169,7 @@ void USOHoldingPipeComponent::OnRep_GrabPipe()
 
 void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 {
+	OwnerActor->SetActorRotation(FRotator(0.0f, OwnerActor->GetActorRotation().Yaw, 0.0f));
 	bHasPipe = false;
 	CurrentPipe = nullptr;
 
@@ -180,7 +190,7 @@ void USOHoldingPipeComponent::Server_ExitPipe_Implementation()
 
 void USOHoldingPipeComponent::Server_GrabPipe_Implementation(FVector TargetLoc, FRotator TargetRot, AActor* GrabbedPipe)
 {
-	OwnerActor->SetActorLocationAndRotation(TargetLoc, TargetRot, false);
+	OwnerActor->SetActorLocationAndRotation(TargetLoc, FRotator(0.0f, TargetRot.Yaw, 0.0f), false);
 
 	bHasPipe = true;
 

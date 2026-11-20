@@ -40,6 +40,10 @@ struct FSOLevelBalanceRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Water")
 	float WaterRiseStepInterval = 120.f;
 
+	// 첫 파도에 추가로 기다리는 시간 (초). 첫 도달 시각 = WaveStartDelay + WaveInterval
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wave", meta = (ClampMin = "0"))
+	float WaveStartDelay = 180.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Wave")
 	float WaveInterval = 90.f;
 
@@ -112,7 +116,7 @@ struct FSOLevelBalanceRow : public FTableRowBase
 	float WindShelterDistance = 1000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gust")
-	float GustInterval = 45.f;
+	float GustInterval = 180.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gust")
 	float GustWarningTime = 2.f;
