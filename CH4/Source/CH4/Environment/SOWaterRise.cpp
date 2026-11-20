@@ -142,7 +142,7 @@ float ASOWaterRise::GetWaveFrontDistance(int32 WaveIndex, float Time) const
 		return 0.f;
 	}
 
-	const float Elapsed = Time - WaveIndex * BalanceRow->WaveInterval;
+	const float Elapsed = Time - BalanceRow->WaveStartDelay - WaveIndex * BalanceRow->WaveInterval;
 	return Elapsed * (Elapsed < 0.f ? BalanceRow->WaveSeaSpeed : BalanceRow->WaveSpeed);
 }
 
@@ -166,13 +166,14 @@ float ASOWaterRise::GetSurgeHeightAtTime(float Time) const
 	}
 
 	// 파도 닿는 순간이 최고 높이
-	const int32 NearestWave = FMath::RoundToInt(Time / BalanceRow->WaveInterval);
+	const float WaveTime = Time - BalanceRow->WaveStartDelay;
+	const int32 NearestWave = FMath::RoundToInt(WaveTime / BalanceRow->WaveInterval);
 	if (NearestWave < 1)
 	{
 		return 0.f;
 	}
 
-	const float Offset = Time - NearestWave * BalanceRow->WaveInterval;
+	const float Offset = WaveTime - NearestWave * BalanceRow->WaveInterval;
 	if (Offset < -BalanceRow->WaveSurgeRiseTime || Offset > BalanceRow->WaveSurgeFallTime)
 	{
 		return 0.f;
@@ -280,8 +281,8 @@ void ASOWaterRise::UpdateWaveCollection(float Time)
 	}
 
 	// 머티리얼도 같은 식으로 계산. 이전 시간은 움직임 번짐 방지용
-	Collection->SetScalarParameterValue(TEXT("Time"), Time);
-	Collection->SetScalarParameterValue(TEXT("PrevTime"), LastWaveTime);
+	Collection->SetScalarParameterValue(TEXT("Time"), Time - BalanceRow->WaveStartDelay);
+	Collection->SetScalarParameterValue(TEXT("PrevTime"), LastWaveTime - BalanceRow->WaveStartDelay);
 	Collection->SetScalarParameterValue(TEXT("Interval"), BalanceRow->WaveInterval);
 	Collection->SetScalarParameterValue(TEXT("Height"), BalanceRow->WaveHeight);
 	Collection->SetScalarParameterValue(TEXT("RiseTime"), BalanceRow->WaveSurgeRiseTime);

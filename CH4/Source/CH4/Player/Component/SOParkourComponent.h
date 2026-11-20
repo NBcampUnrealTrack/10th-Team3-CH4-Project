@@ -13,6 +13,10 @@ class CH4_API USOParkourComponent : public UActorComponent
 {
 	GENERATED_BODY()
 
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FSOTraversalUprightTest;
+#endif
+
 public:
 	USOParkourComponent();
 

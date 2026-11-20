@@ -12,6 +12,10 @@ class CH4_API USOHoldingPipeComponent : public UActorComponent
 {
 	GENERATED_BODY()
 
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FSOTraversalUprightTest;
+#endif
+
 public:	
 	// Sets default values for this component's properties
 	USOHoldingPipeComponent();
