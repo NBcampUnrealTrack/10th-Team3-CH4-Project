@@ -345,6 +345,9 @@ private:
 	// IMC_CarryRotate를 켜 두었는지
 	bool bCarryRotateMappingActive = false;
 #pragma endregion
+public:
+	UPROPERTY(ReplicatedUsing = OnRep_Something)
+	uint8 bHasSomething : 1;
 protected:
 	void HoldingObj();
 
@@ -367,4 +370,10 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void Server_GetAnimSpeed(float Temp);
+
+	UFUNCTION()
+	void OnRep_Something();
+
+	UFUNCTION(Server, Reliable)
+	void Server_SetAnimHasSomething(ESOHandSlot NewSlot);
 };
